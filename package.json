@@ -1,0 +1,14 @@
+{
+  "name": "life-plan-simulator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/serve.js",
+    "test": "node --test",
+    "check": "npm test && node scripts/check.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
