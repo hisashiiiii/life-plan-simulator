@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CURRENT_YEAR, PLAN_LIMITS, createImprovedPlan, normalizePlan, simulatePlan } from "../src/domain.js";
+import {
+  CURRENT_YEAR,
+  MODEL_LIMITS,
+  PLAN_LIMITS,
+  SCHEMA_VERSION,
+  createImprovedPlan,
+  createSaveData,
+  deleteScenario,
+  duplicateScenario,
+  getActiveScenario,
+  normalizePlan,
+  normalizeSaveData,
+  renameScenario,
+  simulatePlan,
+  updateScenarioPlan
+} from "../src/domain.js";
 
 test("収支と運用益を年次資産へ反映する", () => {
   const result = simulatePlan({
@@ -114,4 +129,43 @@ test("試算期間外のイベントは対応率の母数に含めない", () =>
   });
   assert.equal(result.metrics.simulatedEventCount, 0);
   assert.equal(result.metrics.eventCoverageRate, 100);
+});
+
+test("保存データ契約はメタデータ、世帯、シナリオ配列を持つ", () => {
+  const data = createSaveData({
+    household: { name: "テスト世帯" },
+    scenarios: [{ id: "base", name: "基本", plan: { annualIncome: 800, events: [] } }]
+  });
+
+  assert.equal(data.schemaVersion, SCHEMA_VERSION);
+  assert.equal(data.appVersion, "0.1.0");
+  assert.equal(data.currencyUnit, "JPY_10000");
+  assert.equal(data.household.name, "テスト世帯");
+  assert.equal(data.activeScenarioId, "base");
+  assert.equal(data.scenarios[0].plan.annualIncome, 800);
+  assert.match(data.createdAt, /^\d{4}-\d{2}-\d{2}T/);
+  assert.match(data.updatedAt, /^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("保存データ契約は未知バージョンを拒否する", () => {
+  assert.throws(() => normalizeSaveData({ schemaVersion: 999, currencyUnit: "JPY_10000" }), /Unsupported schemaVersion/);
+});
+
+test("シナリオの更新、名称変更、複製、削除を正規化して扱う", () => {
+  const data = createSaveData({
+    scenarios: [{ id: "base", name: "基本", plan: { annualIncome: 700, events: [] } }]
+  });
+  const updated = updateScenarioPlan(data, "base", { annualIncome: "1e308", events: [] }, "2026-06-16T00:00:00.000Z");
+  assert.equal(getActiveScenario(updated).plan.annualIncome, PLAN_LIMITS.moneyMax);
+
+  const renamed = renameScenario(updated, "base", "長い名前".repeat(20), "2026-06-16T00:00:01.000Z");
+  assert.equal(getActiveScenario(renamed).name.length, MODEL_LIMITS.scenarioNameMaxLength);
+
+  const duplicated = duplicateScenario(renamed, "base", "2026-06-16T00:00:02.000Z");
+  assert.equal(duplicated.scenarios.length, 2);
+  assert.equal(getActiveScenario(duplicated).name.includes("コピー"), true);
+
+  const deleted = deleteScenario(duplicated, duplicated.activeScenarioId, "2026-06-16T00:00:03.000Z");
+  assert.equal(deleted.scenarios.length, 1);
+  assert.equal(deleted.scenarios[0].id, "base");
 });

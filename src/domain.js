@@ -1,4 +1,7 @@
 export const CURRENT_YEAR = 2026;
+export const APP_VERSION = "0.1.0";
+export const SCHEMA_VERSION = 1;
+export const CURRENCY_UNIT = "JPY_10000";
 
 export const DEFAULT_PLAN = Object.freeze({
   initialAssets: 750,
@@ -30,11 +33,30 @@ export const PLAN_LIMITS = Object.freeze({
   eventMaxCount: 30
 });
 
+export const DEFAULT_HOUSEHOLD = Object.freeze({
+  id: "household-default",
+  name: "匿名世帯"
+});
+
+export const MODEL_LIMITS = Object.freeze({
+  scenarioNameMaxLength: 40,
+  scenarioMaxCount: 12,
+  householdNameMaxLength: 40
+});
+
 const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const clampNumber = (value, min, max, fallback = 0) => clamp(number(value, fallback), min, max);
 const round = (value) => Math.round(number(value, 0) * 10) / 10;
 const normalizeText = (value, fallback, maxLength) => String(value || fallback).trim().slice(0, maxLength) || fallback;
+const isoTimestamp = (value, fallback = new Date().toISOString()) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? fallback : date.toISOString();
+};
+const createId = (prefix) => {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+};
 
 export function normalizePlan(input = {}) {
   return {
@@ -108,4 +130,112 @@ export function simulatePlan(rawPlan) {
 export function createImprovedPlan(plan) {
   const normalized = normalizePlan(plan);
   return { ...normalized, annualIncome: normalized.annualIncome + 60 };
+}
+
+export function normalizeHousehold(input = {}) {
+  return {
+    id: normalizeText(input.id, DEFAULT_HOUSEHOLD.id, PLAN_LIMITS.eventIdMaxLength),
+    name: normalizeText(input.name, DEFAULT_HOUSEHOLD.name, MODEL_LIMITS.householdNameMaxLength)
+  };
+}
+
+export function createScenario({ id = createId("scenario"), name = "基本プラン", plan = DEFAULT_PLAN, createdAt, updatedAt } = {}) {
+  const now = new Date().toISOString();
+  return normalizeScenario({ id, name, plan, createdAt: createdAt || now, updatedAt: updatedAt || now });
+}
+
+export function normalizeScenario(input = {}, fallbackName = "基本プラン") {
+  const now = new Date().toISOString();
+  return {
+    id: normalizeText(input.id, createId("scenario"), PLAN_LIMITS.eventIdMaxLength),
+    name: normalizeText(input.name, fallbackName, MODEL_LIMITS.scenarioNameMaxLength),
+    plan: normalizePlan(input.plan || input),
+    createdAt: isoTimestamp(input.createdAt, now),
+    updatedAt: isoTimestamp(input.updatedAt, now)
+  };
+}
+
+export function createSaveData({ household = DEFAULT_HOUSEHOLD, scenarios, appVersion = APP_VERSION, createdAt, updatedAt, activeScenarioId } = {}) {
+  const now = new Date().toISOString();
+  const normalizedScenarios = Array.isArray(scenarios) && scenarios.length
+    ? scenarios.slice(0, MODEL_LIMITS.scenarioMaxCount).map((scenario, index) => normalizeScenario(scenario, index === 0 ? "基本プラン" : `シナリオ${index + 1}`))
+    : [createScenario({ createdAt: createdAt || now, updatedAt: updatedAt || now })];
+  const activeId = normalizedScenarios.some((scenario) => scenario.id === activeScenarioId)
+    ? activeScenarioId
+    : normalizedScenarios[0].id;
+
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    appVersion: normalizeText(appVersion, APP_VERSION, 20),
+    createdAt: isoTimestamp(createdAt, now),
+    updatedAt: isoTimestamp(updatedAt, now),
+    currencyUnit: CURRENCY_UNIT,
+    household: normalizeHousehold(household),
+    activeScenarioId: activeId,
+    scenarios: normalizedScenarios
+  };
+}
+
+export function normalizeSaveData(input = {}) {
+  if (input.schemaVersion !== SCHEMA_VERSION) {
+    throw new Error(`Unsupported schemaVersion: ${input.schemaVersion ?? "missing"}`);
+  }
+  if (input.currencyUnit && input.currencyUnit !== CURRENCY_UNIT) {
+    throw new Error(`Unsupported currencyUnit: ${input.currencyUnit}`);
+  }
+  return createSaveData(input);
+}
+
+export function getActiveScenario(data) {
+  const normalized = normalizeSaveData(data);
+  return normalized.scenarios.find((scenario) => scenario.id === normalized.activeScenarioId) || normalized.scenarios[0];
+}
+
+export function updateScenarioPlan(data, scenarioId, plan, timestamp = new Date().toISOString()) {
+  const normalized = normalizeSaveData(data);
+  const scenarios = normalized.scenarios.map((scenario) => scenario.id === scenarioId
+    ? { ...scenario, plan: normalizePlan(plan), updatedAt: isoTimestamp(timestamp) }
+    : scenario);
+  return createSaveData({ ...normalized, scenarios, updatedAt: timestamp, activeScenarioId: scenarioId });
+}
+
+export function renameScenario(data, scenarioId, name, timestamp = new Date().toISOString()) {
+  const normalized = normalizeSaveData(data);
+  const scenarios = normalized.scenarios.map((scenario) => scenario.id === scenarioId
+    ? { ...scenario, name, updatedAt: isoTimestamp(timestamp) }
+    : scenario);
+  return createSaveData({ ...normalized, scenarios, updatedAt: timestamp, activeScenarioId: scenarioId });
+}
+
+export function duplicateScenario(data, scenarioId, timestamp = new Date().toISOString()) {
+  const normalized = normalizeSaveData(data);
+  const source = normalized.scenarios.find((scenario) => scenario.id === scenarioId) || normalized.scenarios[0];
+  if (normalized.scenarios.length >= MODEL_LIMITS.scenarioMaxCount) return normalized;
+  const suffix = " コピー";
+  const copyName = `${source.name.slice(0, MODEL_LIMITS.scenarioNameMaxLength - suffix.length)}${suffix}`;
+  const copy = createScenario({
+    id: createId("scenario"),
+    name: copyName,
+    plan: source.plan,
+    createdAt: timestamp,
+    updatedAt: timestamp
+  });
+  return createSaveData({
+    ...normalized,
+    updatedAt: timestamp,
+    activeScenarioId: copy.id,
+    scenarios: [...normalized.scenarios, copy]
+  });
+}
+
+export function deleteScenario(data, scenarioId, timestamp = new Date().toISOString()) {
+  const normalized = normalizeSaveData(data);
+  const remaining = normalized.scenarios.filter((scenario) => scenario.id !== scenarioId);
+  const scenarios = remaining.length ? remaining : [createScenario({ createdAt: timestamp, updatedAt: timestamp })];
+  return createSaveData({
+    ...normalized,
+    updatedAt: timestamp,
+    activeScenarioId: scenarios[0].id,
+    scenarios
+  });
 }

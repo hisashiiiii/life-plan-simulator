@@ -38,6 +38,19 @@
           <span class="save-state" id="save-state" aria-live="polite">自動保存</span>
         </div>
 
+        <div class="scenario-manager" aria-label="保存済みシナリオ">
+          <label>シナリオ名<input id="scenario-name" type="text" maxlength="40" autocomplete="off" /></label>
+          <div>
+            <span>最終更新</span>
+            <strong id="scenario-updated">--</strong>
+          </div>
+          <div class="scenario-actions">
+            <button id="duplicate-scenario-button" class="button secondary" type="button">複製</button>
+            <button id="delete-scenario-button" class="button danger" type="button">削除</button>
+          </div>
+          <div id="scenario-list" class="scenario-list" role="list" aria-label="シナリオ一覧"></div>
+        </div>
+
         <form id="plan-form">
           <div class="input-grid">
             <label>現在の金融資産<input name="initialAssets" type="number" min="0" max="100000" step="10" required /><span>万円</span></label>
@@ -50,7 +63,7 @@
           </div>
           <div class="storage-notice" role="note">
             <strong>端末内保存の注意</strong>
-            <p>入力内容はこのブラウザのlocalStorageに平文保存されます。共有端末や他人が操作できる端末では使わないでください。端末内データを消す場合は下の削除ボタン、またはブラウザのサイトデータ削除を使います。</p>
+            <p>入力内容はこのブラウザのlocalStorageに平文保存されます。保存データはschemaVersion付きの匿名MVP形式です。共有端末や他人が操作できる端末では使わないでください。</p>
             <button id="delete-data-button" class="button danger" type="button">端末内データを全削除</button>
           </div>
 

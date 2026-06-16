@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_PLAN } from "../src/domain.js";
-import { loadStoredPlan, saveStoredPlan, STORAGE_KEY, STORAGE_MAX_BYTES } from "../src/storage.js";
+import { DEFAULT_PLAN, SCHEMA_VERSION, createSaveData } from "../src/domain.js";
+import {
+  LEGACY_STORAGE_KEY,
+  STORAGE_KEY,
+  STORAGE_MAX_BYTES,
+  deleteStoredData,
+  loadStoredData,
+  loadStoredPlan,
+  saveStoredData,
+  saveStoredPlan
+} from "../src/storage.js";
 
 function createMemoryStorage(entries = {}) {
   const data = new Map(Object.entries(entries));
@@ -20,26 +29,80 @@ function createMemoryStorage(entries = {}) {
 
 test("破損した保存データは削除して初期値へ戻す", () => {
   const storage = createMemoryStorage({ [STORAGE_KEY]: "{broken-json" });
-  const plan = loadStoredPlan(storage);
+  const loaded = loadStoredData(storage);
 
-  assert.equal(plan.initialAssets, DEFAULT_PLAN.initialAssets);
+  assert.equal(loaded.status, "corrupted");
+  assert.equal(loaded.data.scenarios[0].plan.initialAssets, DEFAULT_PLAN.initialAssets);
   assert.equal(storage.getItem(STORAGE_KEY), null);
 });
 
 test("保存データのサイズ上限を超えた場合は削除して初期値へ戻す", () => {
   const storage = createMemoryStorage({ [STORAGE_KEY]: "x".repeat(STORAGE_MAX_BYTES + 1) });
-  const plan = loadStoredPlan(storage);
+  const loaded = loadStoredData(storage);
 
-  assert.equal(plan.annualIncome, DEFAULT_PLAN.annualIncome);
+  assert.equal(loaded.status, "tooLarge");
+  assert.equal(loaded.data.scenarios[0].plan.annualIncome, DEFAULT_PLAN.annualIncome);
   assert.equal(storage.getItem(STORAGE_KEY), null);
 });
 
-test("保存時に正規化し、上限内のデータだけ永続化する", () => {
+test("新形式の保存時に正規化し、スキーマ情報を永続化する", () => {
   const storage = createMemoryStorage();
-  const result = saveStoredPlan(storage, { initialAssets: "1e308", years: 100, events: [] });
+  const data = createSaveData({
+    scenarios: [{ name: "強気プラン", plan: { initialAssets: "1e308", years: 100, events: [] } }]
+  });
+  const result = saveStoredData(storage, data);
   const saved = JSON.parse(storage.getItem(STORAGE_KEY));
 
   assert.equal(result.saved, true);
-  assert.equal(saved.initialAssets, 100000);
-  assert.equal(saved.years, 50);
+  assert.equal(saved.schemaVersion, SCHEMA_VERSION);
+  assert.equal(saved.currencyUnit, "JPY_10000");
+  assert.equal(saved.scenarios[0].name, "強気プラン");
+  assert.equal(saved.scenarios[0].plan.initialAssets, 100000);
+  assert.equal(saved.scenarios[0].plan.years, 50);
+});
+
+test("旧形式のlifeplan-mvp-v1を一度だけ新形式へ移行する", () => {
+  const legacyPlan = { ...DEFAULT_PLAN, annualIncome: 900, events: [] };
+  const storage = createMemoryStorage({ [LEGACY_STORAGE_KEY]: JSON.stringify(legacyPlan) });
+  const loaded = loadStoredData(storage);
+  const saved = JSON.parse(storage.getItem(STORAGE_KEY));
+
+  assert.equal(loaded.status, "migrated");
+  assert.equal(loaded.data.scenarios[0].plan.annualIncome, 900);
+  assert.equal(saved.schemaVersion, SCHEMA_VERSION);
+  assert.equal(saved.scenarios[0].plan.annualIncome, 900);
+  assert.equal(storage.getItem(LEGACY_STORAGE_KEY), null);
+});
+
+test("未知のschemaVersionは保存内容を壊さず初期表示と明確な状態を返す", () => {
+  const unknown = JSON.stringify({ schemaVersion: 999, scenarios: [] });
+  const storage = createMemoryStorage({ [STORAGE_KEY]: unknown });
+  const loaded = loadStoredData(storage);
+
+  assert.equal(loaded.status, "unsupported");
+  assert.equal(loaded.data.scenarios[0].plan.initialAssets, DEFAULT_PLAN.initialAssets);
+  assert.equal(storage.getItem(STORAGE_KEY), unknown);
+});
+
+test("全削除は新旧キーを消して初期データを返す", () => {
+  const storage = createMemoryStorage({
+    [STORAGE_KEY]: JSON.stringify(createSaveData()),
+    [LEGACY_STORAGE_KEY]: JSON.stringify(DEFAULT_PLAN)
+  });
+  const deleted = deleteStoredData(storage);
+
+  assert.equal(deleted.data.scenarios[0].name, "基本プラン");
+  assert.equal(storage.getItem(STORAGE_KEY), null);
+  assert.equal(storage.getItem(LEGACY_STORAGE_KEY), null);
+});
+
+test("旧API互換のloadStoredPlanとsaveStoredPlanも新形式を使う", () => {
+  const storage = createMemoryStorage();
+  const result = saveStoredPlan(storage, { annualIncome: 880, events: [] });
+  const plan = loadStoredPlan(storage);
+  const saved = JSON.parse(storage.getItem(STORAGE_KEY));
+
+  assert.equal(result.saved, true);
+  assert.equal(plan.annualIncome, 880);
+  assert.equal(saved.scenarios[0].plan.annualIncome, 880);
 });
