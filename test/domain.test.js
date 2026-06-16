@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CURRENT_YEAR, createImprovedPlan, normalizePlan, simulatePlan } from "../src/domain.js";
+import { CURRENT_YEAR, PLAN_LIMITS, createImprovedPlan, normalizePlan, simulatePlan } from "../src/domain.js";
 
 test("収支と運用益を年次資産へ反映する", () => {
   const result = simulatePlan({
@@ -37,11 +37,63 @@ test("ライフイベントを対象年だけに反映する", () => {
 });
 
 test("入力値を安全な範囲へ正規化する", () => {
-  const plan = normalizePlan({ years: 100, initialAssets: -10, inflationRate: -1, events: "invalid" });
-  assert.equal(plan.years, 50);
+  const plan = normalizePlan({
+    years: 100,
+    initialAssets: -10,
+    annualIncome: "1e308",
+    annualExpenses: Number.POSITIVE_INFINITY,
+    incomeGrowthRate: -100,
+    inflationRate: -1,
+    investmentReturnRate: 100,
+    events: "invalid"
+  });
+  assert.equal(plan.years, PLAN_LIMITS.yearsMax);
   assert.equal(plan.initialAssets, 0);
+  assert.equal(plan.annualIncome, PLAN_LIMITS.moneyMax);
+  assert.equal(plan.annualExpenses, 540);
+  assert.equal(plan.incomeGrowthRate, PLAN_LIMITS.rateMin);
   assert.equal(plan.inflationRate, 0);
+  assert.equal(plan.investmentReturnRate, PLAN_LIMITS.rateMax);
   assert.deepEqual(plan.events, []);
+});
+
+test("異常なイベント値を安全な範囲と件数へ正規化する", () => {
+  const plan = normalizePlan({
+    events: Array.from({ length: PLAN_LIMITS.eventMaxCount + 5 }, (_, index) => ({
+      id: `event-${index}`,
+      year: CURRENT_YEAR + index,
+      name: index === 0 ? "<img src=x onerror=alert(1)>".repeat(3) : `イベント${index}`,
+      amount: index % 2 ? "1e308" : "-1e308"
+    }))
+  });
+
+  assert.equal(plan.events.length, PLAN_LIMITS.eventMaxCount);
+  assert.equal(plan.events[0].name.includes("<img"), true);
+  assert.equal(plan.events[0].name.length, PLAN_LIMITS.eventNameMaxLength);
+  assert.equal(plan.events[0].amount, PLAN_LIMITS.eventAmountMin);
+  assert.equal(plan.events[1].amount, PLAN_LIMITS.eventAmountMax);
+});
+
+test("極端な数値でも試算行に非数値や無限大を返さない", () => {
+  const result = simulatePlan({
+    initialAssets: "1e308",
+    annualIncome: "1e308",
+    annualExpenses: "1e308",
+    years: "1e308",
+    incomeGrowthRate: "1e308",
+    inflationRate: "1e308",
+    investmentReturnRate: "1e308",
+    events: [{ year: CURRENT_YEAR, name: "極端値", amount: "1e308" }]
+  });
+
+  for (const row of result.rows) {
+    for (const value of [row.income, row.expenses, row.eventAmount, row.investmentGain, row.netCashflow, row.closingAssets]) {
+      assert.equal(Number.isFinite(value), true);
+    }
+  }
+  for (const value of [result.metrics.finalAssets, result.metrics.lowestAssets, result.metrics.savingsRate, result.metrics.eventCoverageRate]) {
+    assert.equal(Number.isFinite(value), true);
+  }
 });
 
 test("改善プランは元の入力を変更せず年収を増やす", () => {

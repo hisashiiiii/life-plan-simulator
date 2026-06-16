@@ -15,24 +15,43 @@ export const DEFAULT_PLAN = Object.freeze({
   ]
 });
 
+export const PLAN_LIMITS = Object.freeze({
+  moneyMin: 0,
+  moneyMax: 100000,
+  eventAmountMin: -100000,
+  eventAmountMax: 100000,
+  yearsMin: 5,
+  yearsMax: 50,
+  rateMin: -20,
+  rateMax: 20,
+  inflationRateMin: 0,
+  eventNameMaxLength: 40,
+  eventIdMaxLength: 80,
+  eventMaxCount: 30
+});
+
 const number = (value, fallback = 0) => Number.isFinite(Number(value)) ? Number(value) : fallback;
-const round = (value) => Math.round(value * 10) / 10;
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const clampNumber = (value, min, max, fallback = 0) => clamp(number(value, fallback), min, max);
+const round = (value) => Math.round(number(value, 0) * 10) / 10;
+const normalizeText = (value, fallback, maxLength) => String(value || fallback).trim().slice(0, maxLength) || fallback;
 
 export function normalizePlan(input = {}) {
   return {
-    initialAssets: Math.max(0, number(input.initialAssets, DEFAULT_PLAN.initialAssets)),
-    annualIncome: Math.max(0, number(input.annualIncome, DEFAULT_PLAN.annualIncome)),
-    annualExpenses: Math.max(0, number(input.annualExpenses, DEFAULT_PLAN.annualExpenses)),
-    years: Math.min(50, Math.max(5, Math.round(number(input.years, DEFAULT_PLAN.years)))),
-    incomeGrowthRate: number(input.incomeGrowthRate, DEFAULT_PLAN.incomeGrowthRate),
-    inflationRate: Math.max(0, number(input.inflationRate, DEFAULT_PLAN.inflationRate)),
-    investmentReturnRate: number(input.investmentReturnRate, DEFAULT_PLAN.investmentReturnRate),
+    initialAssets: clampNumber(input.initialAssets, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.initialAssets),
+    annualIncome: clampNumber(input.annualIncome, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.annualIncome),
+    annualExpenses: clampNumber(input.annualExpenses, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.annualExpenses),
+    years: clamp(Math.round(number(input.years, DEFAULT_PLAN.years)), PLAN_LIMITS.yearsMin, PLAN_LIMITS.yearsMax),
+    incomeGrowthRate: clampNumber(input.incomeGrowthRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.incomeGrowthRate),
+    inflationRate: clampNumber(input.inflationRate, PLAN_LIMITS.inflationRateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.inflationRate),
+    investmentReturnRate: clampNumber(input.investmentReturnRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.investmentReturnRate),
     events: Array.isArray(input.events) ? input.events
+      .slice(0, PLAN_LIMITS.eventMaxCount)
       .map((event, index) => ({
-        id: String(event.id || `event-${index}`),
+        id: normalizeText(event.id, `event-${index}`, PLAN_LIMITS.eventIdMaxLength),
         year: Math.round(number(event.year, CURRENT_YEAR)),
-        name: String(event.name || "名称未設定").slice(0, 40),
-        amount: number(event.amount)
+        name: normalizeText(event.name, "名称未設定", PLAN_LIMITS.eventNameMaxLength),
+        amount: clampNumber(event.amount, PLAN_LIMITS.eventAmountMin, PLAN_LIMITS.eventAmountMax)
       }))
       .filter((event) => event.year >= CURRENT_YEAR && event.year < CURRENT_YEAR + 50) : []
   };

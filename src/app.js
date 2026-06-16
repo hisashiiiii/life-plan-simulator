@@ -1,22 +1,30 @@
 import { CURRENT_YEAR, DEFAULT_PLAN, createImprovedPlan, normalizePlan, simulatePlan } from "./domain.js";
+import { loadStoredPlan, saveStoredPlan, STORAGE_KEY } from "./storage.js";
 
-const STORAGE_KEY = "lifeplan-mvp-v1";
+const SVG_NS = "http://www.w3.org/2000/svg";
 const form = document.querySelector("#plan-form");
 const eventList = document.querySelector("#event-list");
 const eventTemplate = document.querySelector("#event-template");
-let state = loadState();
+let state = loadStoredPlan(localStorage);
 
-function loadState() {
-  try {
-    return normalizePlan(JSON.parse(localStorage.getItem(STORAGE_KEY)) || DEFAULT_PLAN);
-  } catch {
-    return normalizePlan(DEFAULT_PLAN);
-  }
+function defaultState() {
+  return normalizePlan(DEFAULT_PLAN);
 }
 
 function formatMoney(value, sign = false) {
-  const rounded = Math.round(value);
+  const rounded = Number.isFinite(Number(value)) ? Math.round(Number(value)) : 0;
   return `${sign && rounded > 0 ? "+" : ""}${rounded.toLocaleString("ja-JP")}万円`;
+}
+
+function setText(selector, value) {
+  document.querySelector(selector).textContent = value;
+}
+
+function createElement(tagName, options = {}) {
+  const element = document.createElement(tagName);
+  if (options.className) element.className = options.className;
+  if (options.text !== undefined) element.textContent = options.text;
+  return element;
 }
 
 function syncForm() {
@@ -49,7 +57,19 @@ function readForm() {
 }
 
 function metric(label, value, note, tone = "") {
-  return `<article class="metric"><span>${label}</span><strong class="${tone}">${value}</strong><small>${note}</small></article>`;
+  const article = createElement("article", { className: "metric" });
+  article.append(
+    createElement("span", { text: label }),
+    createElement("strong", { className: tone, text: value }),
+    createElement("small", { text: note })
+  );
+  return article;
+}
+
+function createSvgElement(tagName, attributes = {}) {
+  const element = document.createElementNS(SVG_NS, tagName);
+  Object.entries(attributes).forEach(([name, value]) => element.setAttribute(name, String(value)));
+  return element;
 }
 
 function renderChart(baseRows, altRows) {
@@ -67,16 +87,68 @@ function renderChart(baseRows, altRows) {
     .map((row, index, shown) => {
       const actualIndex = baseRows.indexOf(row);
       const anchor = index === 0 ? "start" : index === shown.length - 1 ? "end" : "middle";
-      return `<text x="${x(actualIndex, baseRows.length)}" y="286" text-anchor="${anchor}">${row.year}</text>`;
-    }).join("");
+      const label = createSvgElement("text", { x: x(actualIndex, baseRows.length), y: 286, "text-anchor": anchor });
+      label.textContent = row.year;
+      return label;
+    });
 
-  document.querySelector("#asset-chart").innerHTML = `
-    <svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
-      <line class="grid-line" x1="${pad}" y1="${zeroY}" x2="${width - pad}" y2="${zeroY}" />
-      <polyline class="chart-line alt-line" points="${points(altRows)}" />
-      <polyline class="chart-line base-line" points="${points(baseRows)}" />
-      ${labels}
-    </svg>`;
+  const svg = createSvgElement("svg", { viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
+  svg.append(
+    createSvgElement("line", { class: "grid-line", x1: pad, y1: zeroY, x2: width - pad, y2: zeroY }),
+    createSvgElement("polyline", { class: "chart-line alt-line", points: points(altRows) }),
+    createSvgElement("polyline", { class: "chart-line base-line", points: points(baseRows) }),
+    ...labels
+  );
+  document.querySelector("#asset-chart").replaceChildren(svg);
+}
+
+function renderMetrics(metrics, healthy) {
+  document.querySelector("#metric-grid").replaceChildren(
+    metric("現在の金融資産", formatMoney(state.initialAssets), "入力時点"),
+    metric(`${state.years}年後の予測資産`, formatMoney(metrics.finalAssets), `運用利回り ${state.investmentReturnRate}%`, healthy ? "positive" : "negative"),
+    metric("初年度の貯蓄率", `${metrics.savingsRate}%`, "イベント・運用益を除く", metrics.savingsRate >= 20 ? "positive" : "warning"),
+    metric("イベント対応率", `${metrics.eventCoverageRate}%`, `${metrics.simulatedEventCount}件を試算`, metrics.eventCoverageRate === 100 ? "positive" : "warning")
+  );
+}
+
+function renderInsight(metrics, healthy) {
+  const insight = document.querySelector("#insight");
+  const strong = createElement("strong", {
+    text: healthy ? "資産は試算期間を通じてプラスです。" : `${metrics.firstDeficitYear}年に資産がマイナスになります。`
+  });
+  const detail = createElement("span", {
+    text: healthy
+      ? `最も少ない年末資産は${metrics.lowestYear}年の${formatMoney(metrics.lowestAssets)}です。前提を変えて余裕度を確認してください。`
+      : "支出イベントの見直し、年間収支の改善、試算期間の調整を検討してください。"
+  });
+  insight.replaceChildren(strong, detail);
+}
+
+function renderCashflow(rows) {
+  const body = document.querySelector("#cashflow-body");
+  const fragment = document.createDocumentFragment();
+  rows.forEach((row) => {
+    const tableRow = createElement("tr", { className: row.closingAssets < 0 ? "deficit" : "" });
+    const eventCell = createElement("td");
+    if (row.events.length) {
+      row.events.forEach((event) => {
+        eventCell.append(createElement("span", { className: "event-chip", text: `${event.name} ${formatMoney(event.amount, true)}` }));
+      });
+    } else {
+      eventCell.textContent = "-";
+    }
+    tableRow.append(
+      createElement("td", { text: row.year }),
+      createElement("td", { text: formatMoney(row.income) }),
+      createElement("td", { text: formatMoney(row.expenses) }),
+      eventCell,
+      createElement("td", { text: formatMoney(row.investmentGain, true) }),
+      createElement("td", { className: row.netCashflow >= 0 ? "positive" : "negative", text: formatMoney(row.netCashflow, true) }),
+      createElement("td", { text: formatMoney(row.closingAssets) })
+    );
+    fragment.append(tableRow);
+  });
+  body.replaceChildren(fragment);
 }
 
 function render() {
@@ -84,36 +156,31 @@ function render() {
   const improved = simulatePlan(createImprovedPlan(state));
   const { metrics } = base;
   const healthy = !metrics.firstDeficitYear;
-  document.querySelector("#hero-years").textContent = `${state.years}年`;
+  setText("#hero-years", `${state.years}年`);
   document.querySelector("#health-badge").className = `badge ${healthy ? "good" : "danger"}`;
-  document.querySelector("#health-badge").textContent = healthy ? "資産維持見込み" : `${metrics.firstDeficitYear}年に資産不足`;
-  document.querySelector("#metric-grid").innerHTML = [
-    metric("現在の金融資産", formatMoney(state.initialAssets), "入力時点"),
-    metric(`${state.years}年後の予測資産`, formatMoney(metrics.finalAssets), `運用利回り ${state.investmentReturnRate}%`, healthy ? "positive" : "negative"),
-    metric("初年度の貯蓄率", `${metrics.savingsRate}%`, "イベント・運用益を除く", metrics.savingsRate >= 20 ? "positive" : "warning"),
-    metric("イベント対応率", `${metrics.eventCoverageRate}%`, `${metrics.simulatedEventCount}件を試算`, metrics.eventCoverageRate === 100 ? "positive" : "warning")
-  ].join("");
-  document.querySelector("#insight").innerHTML = healthy
-    ? `<strong>資産は試算期間を通じてプラスです。</strong><span>最も少ない年末資産は${metrics.lowestYear}年の${formatMoney(metrics.lowestAssets)}です。前提を変えて余裕度を確認してください。</span>`
-    : `<strong>${metrics.firstDeficitYear}年に資産がマイナスになります。</strong><span>支出イベントの見直し、年間収支の改善、試算期間の調整を検討してください。</span>`;
-  document.querySelector("#base-final").textContent = formatMoney(metrics.finalAssets);
-  document.querySelector("#alt-final").textContent = formatMoney(improved.metrics.finalAssets);
-  document.querySelector("#scenario-diff").textContent = `基本プラン比 ${formatMoney(improved.metrics.finalAssets - metrics.finalAssets, true)}`;
-  document.querySelector("#cashflow-body").innerHTML = base.rows.map((row) => `
-    <tr class="${row.closingAssets < 0 ? "deficit" : ""}">
-      <td>${row.year}</td><td>${formatMoney(row.income)}</td><td>${formatMoney(row.expenses)}</td>
-      <td>${row.events.length ? row.events.map((event) => `<span class="event-chip">${event.name} ${formatMoney(event.amount, true)}</span>`).join("") : "-"}</td>
-      <td>${formatMoney(row.investmentGain, true)}</td><td class="${row.netCashflow >= 0 ? "positive" : "negative"}">${formatMoney(row.netCashflow, true)}</td>
-      <td>${formatMoney(row.closingAssets)}</td>
-    </tr>`).join("");
+  setText("#health-badge", healthy ? "資産維持見込み" : `${metrics.firstDeficitYear}年に資産不足`);
+  renderMetrics(metrics, healthy);
+  renderInsight(metrics, healthy);
+  setText("#base-final", formatMoney(metrics.finalAssets));
+  setText("#alt-final", formatMoney(improved.metrics.finalAssets));
+  setText("#scenario-diff", `基本プラン比 ${formatMoney(improved.metrics.finalAssets - metrics.finalAssets, true)}`);
+  renderCashflow(base.rows);
   renderChart(base.rows, improved.rows);
+}
+
+function persistState(plan) {
+  const result = saveStoredPlan(localStorage, plan);
+  if (!result.saved) {
+    document.querySelector("#save-state").textContent = "保存上限を超えたため未保存";
+    return false;
+  }
+  return true;
 }
 
 function persistAndRender() {
   state = readForm();
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   const saveState = document.querySelector("#save-state");
-  saveState.textContent = "保存しました";
+  if (persistState(state)) saveState.textContent = "保存しました";
   setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
   render();
 }
@@ -130,10 +197,17 @@ eventList.addEventListener("click", (event) => {
   }
 });
 document.querySelector("#reset-button").addEventListener("click", () => {
-  state = normalizePlan(DEFAULT_PLAN);
+  state = defaultState();
   localStorage.removeItem(STORAGE_KEY);
   syncForm();
   render();
+});
+document.querySelector("#delete-data-button").addEventListener("click", () => {
+  state = defaultState();
+  localStorage.removeItem(STORAGE_KEY);
+  syncForm();
+  render();
+  document.querySelector("#save-state").textContent = "端末内データを削除しました";
 });
 
 syncForm();

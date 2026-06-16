@@ -23,7 +23,7 @@
         <div>
           <p class="eyebrow">FAMILY FINANCIAL PLANNING</p>
           <h1>家族のこれからを、<br />数字で見通す。</h1>
-          <p class="hero-copy">収入・支出・資産運用・ライフイベントをまとめて試算。入力内容はこのブラウザにだけ保存されます。</p>
+          <p class="hero-copy">収入・支出・資産運用・ライフイベントをまとめて試算。入力内容はこの端末のブラウザ保存だけを使い、外部送信しません。</p>
         </div>
         <div class="hero-status">
           <span>試算期間</span>
@@ -40,13 +40,18 @@
 
         <form id="plan-form">
           <div class="input-grid">
-            <label>現在の金融資産<input name="initialAssets" type="number" min="0" step="10" required /><span>万円</span></label>
-            <label>年間の世帯収入<input name="annualIncome" type="number" min="0" step="10" required /><span>万円</span></label>
-            <label>年間の生活支出<input name="annualExpenses" type="number" min="0" step="10" required /><span>万円</span></label>
+            <label>現在の金融資産<input name="initialAssets" type="number" min="0" max="100000" step="10" required /><span>万円</span></label>
+            <label>年間の世帯収入<input name="annualIncome" type="number" min="0" max="100000" step="10" required /><span>万円</span></label>
+            <label>年間の生活支出<input name="annualExpenses" type="number" min="0" max="100000" step="10" required /><span>万円</span></label>
             <label>試算期間<input name="years" type="number" min="5" max="50" step="1" required /><span>年</span></label>
             <label>収入上昇率<input name="incomeGrowthRate" type="number" min="-10" max="20" step="0.1" required /><span>%</span></label>
             <label>物価上昇率<input name="inflationRate" type="number" min="0" max="10" step="0.1" required /><span>%</span></label>
             <label>運用利回り<input name="investmentReturnRate" type="number" min="-20" max="20" step="0.1" required /><span>%</span></label>
+          </div>
+          <div class="storage-notice" role="note">
+            <strong>端末内保存の注意</strong>
+            <p>入力内容はこのブラウザのlocalStorageに平文保存されます。共有端末や他人が操作できる端末では使わないでください。端末内データを消す場合は下の削除ボタン、またはブラウザのサイトデータ削除を使います。</p>
+            <button id="delete-data-button" class="button danger" type="button">端末内データを全削除</button>
           </div>
 
           <div class="events-heading">
@@ -92,7 +97,7 @@
       <div class="event-row">
         <label>年<input data-field="year" type="number" min="2026" max="2100" required /></label>
         <label>イベント名<input data-field="name" type="text" maxlength="40" required /></label>
-        <label>金額<input data-field="amount" type="number" step="10" required /><span>万円</span></label>
+        <label>金額<input data-field="amount" type="number" min="-100000" max="100000" step="10" required /><span>万円</span></label>
         <button class="icon-button" data-action="remove" type="button" aria-label="イベントを削除">削除</button>
       </div>
     </template>
