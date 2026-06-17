@@ -15,6 +15,13 @@ const app = contents.find(([file]) => file === "src/app.js")[1];
 if (/\binnerHTML\b/.test(app) || /\binsertAdjacentHTML\b/.test(app)) {
   throw new Error("Unsafe HTML string rendering API found in src/app.js.");
 }
+const sourceText = contents
+  .filter(([file]) => file.startsWith("src/") || file === "index.html")
+  .map(([, content]) => content)
+  .join("\n");
+for (const networkApi of ["fetch(", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "openai", "apiKey"]) {
+  if (sourceText.includes(networkApi)) throw new Error(`External-send boundary violated: ${networkApi}`);
+}
 for (const safeRenderer of ["textContent", "createElement", "createElementNS", "replaceChildren"]) {
   if (!app.includes(safeRenderer)) throw new Error(`Missing safe rendering primitive in src/app.js: ${safeRenderer}`);
 }
