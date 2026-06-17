@@ -6,6 +6,7 @@ import {
   PLAN_LIMITS,
   SCHEMA_VERSION,
   createImprovedPlan,
+  createMonthlyRepaymentSchedule,
   createSaveData,
   deleteScenario,
   duplicateScenario,
@@ -13,6 +14,7 @@ import {
   normalizePlan,
   normalizeSaveData,
   renameScenario,
+  summarizeLiabilitiesByYear,
   simulatePlan,
   updateScenarioPlan
 } from "../src/domain.js";
@@ -191,4 +193,74 @@ test("インポートされた重複IDはシナリオとイベントの単位で
   assert.deepEqual(data.scenarios[0].plan.events.map((event) => event.id), ["dup", "dup-2"]);
   assert.equal(data.scenarios[1].plan.events[0].id, "dup");
   assert.equal(data.activeScenarioId, "same");
+});
+
+test("0%固定金利ローンは元金を均等に返済し総元金が一致する", () => {
+  const schedule = createMonthlyRepaymentSchedule({
+    principal: 1200,
+    borrowedYearMonth: "2026-01",
+    termYears: 1,
+    annualRate: 0,
+    repaymentMethod: "equalPayment"
+  });
+
+  assert.equal(schedule.length, 12);
+  assert.equal(schedule[0].payment, 100);
+  assert.equal(schedule.reduce((sum, row) => sum + row.interest, 0), 0);
+  assert.equal(Math.round(schedule.reduce((sum, row) => sum + row.principal, 0)), 1200);
+  assert.equal(schedule.at(-1).balance, 0);
+});
+
+test("金利スケジュールは指定月から返済利息へ反映される", () => {
+  const schedule = createMonthlyRepaymentSchedule({
+    principal: 1200,
+    borrowedYearMonth: "2026-01",
+    termYears: 1,
+    annualRate: 0,
+    rateSchedule: [{ fromYearMonth: "2026-07", annualRate: 12 }]
+  });
+
+  assert.equal(schedule[5].annualRate, 0);
+  assert.equal(schedule[6].annualRate, 12);
+  assert.equal(schedule[6].interest > schedule[5].interest, true);
+  assert.equal(schedule.at(-1).balance, 0);
+});
+
+test("年次試算は負債返済をキャッシュフローへ統合し純資産を分離する", () => {
+  const result = simulatePlan({
+    initialAssets: 1000,
+    annualIncome: 600,
+    annualExpenses: 300,
+    years: 5,
+    investmentReturnRate: 0,
+    liabilities: [{
+      principal: 1200,
+      borrowedYearMonth: "2026-01",
+      termYears: 1,
+      annualRate: 0
+    }],
+    events: []
+  });
+
+  assert.equal(result.rows[0].liabilityPayment, 1200);
+  assert.equal(result.rows[0].closingDebt, 0);
+  assert.equal(result.rows[0].closingAssets, 100);
+  assert.equal(result.rows[0].netWorth, 100);
+  assert.equal(result.metrics.totalLiabilityPayments, 1200);
+  assert.equal(result.metrics.finalDebt, 0);
+});
+
+test("年次負債サマリーは途中開始と完済後の残高を扱う", () => {
+  const rows = summarizeLiabilitiesByYear([{
+    principal: 2400,
+    borrowedYearMonth: "2027-01",
+    termYears: 1,
+    annualRate: 0
+  }], 3);
+
+  assert.equal(rows[0].closingDebt, 2400);
+  assert.equal(rows[1].liabilityPayment, 2400);
+  assert.equal(rows[1].closingDebt, 0);
+  assert.equal(rows[2].liabilityPayment, 0);
+  assert.equal(rows[2].closingDebt, 0);
 });

@@ -6,7 +6,7 @@ const empty = contents.filter(([, content]) => content.trim().length === 0).map(
 if (empty.length) throw new Error(`Empty required files: ${empty.join(", ")}`);
 
 const html = contents.find(([file]) => file === "index.html")[1];
-for (const id of ["plan-form", "event-list", "scenario-name", "scenario-list", "export-json-button", "import-json-button", "metric-grid", "asset-chart", "cashflow-body"]) {
+for (const id of ["plan-form", "event-list", "scenario-name", "scenario-list", "export-json-button", "import-json-button", "metric-grid", "asset-chart", "cashflow-body", "mortgage-body"]) {
   if (!html.includes(`id="${id}"`)) throw new Error(`Missing required UI element: ${id}`);
 }
 if (!html.includes('id="delete-data-button"')) throw new Error("Missing explicit local data deletion control.");
@@ -27,7 +27,7 @@ for (const storageGuard of ["STORAGE_MAX_BYTES", "storage.removeItem", "JSON.par
 }
 
 const domain = contents.find(([file]) => file === "src/domain.js")[1];
-for (const limit of ["PLAN_LIMITS", "moneyMax", "rateMin", "rateMax", "eventMaxCount", "SCHEMA_VERSION", "createSaveData"]) {
+for (const limit of ["PLAN_LIMITS", "moneyMax", "rateMin", "rateMax", "eventMaxCount", "liabilityMaxCount", "SCHEMA_VERSION", "createSaveData", "createMonthlyRepaymentSchedule"]) {
   if (!domain.includes(limit)) throw new Error(`Missing normalization limit in src/domain.js: ${limit}`);
 }
 

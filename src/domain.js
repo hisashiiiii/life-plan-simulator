@@ -11,6 +11,7 @@ export const DEFAULT_PLAN = Object.freeze({
   incomeGrowthRate: 1,
   inflationRate: 1.5,
   investmentReturnRate: 3,
+  liabilities: [],
   events: [
     { id: "move", year: 2027, name: "引越し", amount: -150 },
     { id: "car", year: 2029, name: "車購入", amount: -250 },
@@ -30,7 +31,14 @@ export const PLAN_LIMITS = Object.freeze({
   inflationRateMin: 0,
   eventNameMaxLength: 40,
   eventIdMaxLength: 80,
-  eventMaxCount: 30
+  eventMaxCount: 30,
+  liabilityMaxCount: 10,
+  liabilityNameMaxLength: 40,
+  liabilityPrincipalMax: 100000,
+  liabilityTermYearsMin: 1,
+  liabilityTermYearsMax: 50,
+  liabilityRateMax: 20,
+  rateScheduleMaxCount: 20
 });
 
 export const DEFAULT_HOUSEHOLD = Object.freeze({
@@ -72,6 +80,7 @@ const uniqueId = (id, seen, prefix) => {
 
 export function normalizePlan(input = {}) {
   const eventIds = new Set();
+  const liabilityIds = new Set();
   return {
     initialAssets: clampNumber(input.initialAssets, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.initialAssets),
     annualIncome: clampNumber(input.annualIncome, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.annualIncome),
@@ -80,6 +89,9 @@ export function normalizePlan(input = {}) {
     incomeGrowthRate: clampNumber(input.incomeGrowthRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.incomeGrowthRate),
     inflationRate: clampNumber(input.inflationRate, PLAN_LIMITS.inflationRateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.inflationRate),
     investmentReturnRate: clampNumber(input.investmentReturnRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.investmentReturnRate),
+    liabilities: Array.isArray(input.liabilities) ? input.liabilities
+      .slice(0, PLAN_LIMITS.liabilityMaxCount)
+      .map((liability, index) => normalizeLiability(liability, `liability-${index}`, liabilityIds)) : [],
     events: Array.isArray(input.events) ? input.events
       .slice(0, PLAN_LIMITS.eventMaxCount)
       .map((event, index) => ({
@@ -92,10 +104,133 @@ export function normalizePlan(input = {}) {
   };
 }
 
+function normalizeYearMonth(value, fallback = `${CURRENT_YEAR}-01`) {
+  const match = String(value || fallback).match(/^(\d{4})-(\d{1,2})$/);
+  if (!match) return fallback;
+  const year = clamp(Math.round(number(match[1], CURRENT_YEAR)), CURRENT_YEAR - 50, CURRENT_YEAR + 100);
+  const month = clamp(Math.round(number(match[2], 1)), 1, 12);
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+function monthIndex(yearMonth) {
+  const [year, month] = normalizeYearMonth(yearMonth).split("-").map(Number);
+  return year * 12 + month - 1;
+}
+
+function yearMonthFromIndex(index) {
+  const year = Math.floor(index / 12);
+  const month = (index % 12) + 1;
+  return `${year}-${String(month).padStart(2, "0")}`;
+}
+
+function paymentForBalance(balance, monthlyRate, monthsRemaining) {
+  if (monthsRemaining <= 0) return balance;
+  if (monthlyRate === 0) return balance / monthsRemaining;
+  const factor = (1 + monthlyRate) ** monthsRemaining;
+  return balance * monthlyRate * factor / (factor - 1);
+}
+
+function rateAtMonth(liability, currentMonthIndex) {
+  const schedule = liability.rateSchedule
+    .filter((item) => monthIndex(item.fromYearMonth) <= currentMonthIndex)
+    .sort((a, b) => monthIndex(a.fromYearMonth) - monthIndex(b.fromYearMonth));
+  return (schedule.at(-1)?.annualRate ?? liability.annualRate) / 100 / 12;
+}
+
+export function normalizeRateSchedule(input = []) {
+  return Array.isArray(input) ? input
+    .slice(0, PLAN_LIMITS.rateScheduleMaxCount)
+    .map((item) => ({
+      fromYearMonth: normalizeYearMonth(item.fromYearMonth),
+      annualRate: clampNumber(item.annualRate, 0, PLAN_LIMITS.liabilityRateMax)
+    }))
+    .sort((a, b) => monthIndex(a.fromYearMonth) - monthIndex(b.fromYearMonth)) : [];
+}
+
+export function normalizeLiability(input = {}, fallbackId = "liability-0", seen = new Set()) {
+  return {
+    id: uniqueId(input.id || fallbackId, seen, "liability"),
+    type: input.type === "other" ? "other" : "mortgage",
+    name: normalizeText(input.name, "住宅ローン", PLAN_LIMITS.liabilityNameMaxLength),
+    principal: clampNumber(input.principal, 0, PLAN_LIMITS.liabilityPrincipalMax),
+    borrowedYearMonth: normalizeYearMonth(input.borrowedYearMonth),
+    termYears: clamp(Math.round(number(input.termYears, 35)), PLAN_LIMITS.liabilityTermYearsMin, PLAN_LIMITS.liabilityTermYearsMax),
+    repaymentMethod: input.repaymentMethod === "equalPrincipal" ? "equalPrincipal" : "equalPayment",
+    rateType: input.rateType === "variable" || input.rateType === "scheduled" ? input.rateType : "fixed",
+    annualRate: clampNumber(input.annualRate, 0, PLAN_LIMITS.liabilityRateMax),
+    rateSchedule: normalizeRateSchedule(input.rateSchedule)
+  };
+}
+
+export function createMonthlyRepaymentSchedule(rawLiability) {
+  const liability = normalizeLiability(rawLiability);
+  const totalMonths = liability.termYears * 12;
+  const start = monthIndex(liability.borrowedYearMonth);
+  const fixedPrincipal = totalMonths ? liability.principal / totalMonths : liability.principal;
+  let balance = liability.principal;
+  const rows = [];
+
+  for (let offset = 0; offset < totalMonths && balance > 0; offset += 1) {
+    const currentIndex = start + offset;
+    const monthsRemaining = totalMonths - offset;
+    const monthlyRate = rateAtMonth(liability, currentIndex);
+    const interest = balance * monthlyRate;
+    const payment = liability.repaymentMethod === "equalPrincipal"
+      ? fixedPrincipal + interest
+      : paymentForBalance(balance, monthlyRate, monthsRemaining);
+    const principalPayment = Math.min(balance, Math.max(0, payment - interest));
+    balance = Math.max(0, balance - principalPayment);
+    rows.push({
+      yearMonth: yearMonthFromIndex(currentIndex),
+      year: Math.floor(currentIndex / 12),
+      month: (currentIndex % 12) + 1,
+      annualRate: round(monthlyRate * 12 * 100),
+      payment: round(principalPayment + interest),
+      principal: round(principalPayment),
+      interest: round(interest),
+      balance: round(balance)
+    });
+  }
+
+  return rows;
+}
+
+export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_PLAN.years) {
+  const liabilities = Array.isArray(rawLiabilities) ? rawLiabilities.map((liability) => normalizeLiability(liability)) : [];
+  const rows = Array.from({ length: years }, (_, index) => ({
+    year: CURRENT_YEAR + index,
+    liabilityPayment: 0,
+    liabilityPrincipal: 0,
+    liabilityInterest: 0,
+    closingDebt: 0
+  }));
+
+  for (const liability of liabilities) {
+    const schedule = createMonthlyRepaymentSchedule(liability);
+    for (const row of rows) {
+      const months = schedule.filter((item) => item.year === row.year);
+      row.liabilityPayment += months.reduce((sum, item) => sum + item.payment, 0);
+      row.liabilityPrincipal += months.reduce((sum, item) => sum + item.principal, 0);
+      row.liabilityInterest += months.reduce((sum, item) => sum + item.interest, 0);
+      const last = schedule.filter((item) => item.year <= row.year).at(-1);
+      row.closingDebt += last?.balance ?? (monthIndex(liability.borrowedYearMonth) > row.year * 12 + 11 ? liability.principal : 0);
+    }
+  }
+
+  return rows.map((row) => ({
+    ...row,
+    liabilityPayment: round(row.liabilityPayment),
+    liabilityPrincipal: round(row.liabilityPrincipal),
+    liabilityInterest: round(row.liabilityInterest),
+    closingDebt: round(row.closingDebt)
+  }));
+}
+
 export function simulatePlan(rawPlan) {
   const plan = normalizePlan(rawPlan);
   let assets = plan.initialAssets;
   const rows = [];
+  const liabilityRows = summarizeLiabilitiesByYear(plan.liabilities, plan.years);
 
   for (let index = 0; index < plan.years; index += 1) {
     const year = CURRENT_YEAR + index;
@@ -103,8 +238,10 @@ export function simulatePlan(rawPlan) {
     const expenses = plan.annualExpenses * ((1 + plan.inflationRate / 100) ** index);
     const yearEvents = plan.events.filter((event) => event.year === year);
     const eventAmount = yearEvents.reduce((sum, event) => sum + event.amount, 0);
+    const liabilityRow = liabilityRows[index];
     const investmentGain = assets * (plan.investmentReturnRate / 100);
-    const netCashflow = income - expenses + eventAmount + investmentGain;
+    const liabilityPayment = liabilityRow?.liabilityPayment ?? 0;
+    const netCashflow = income - expenses + eventAmount + investmentGain - liabilityPayment;
     assets += netCashflow;
     rows.push({
       year,
@@ -112,9 +249,14 @@ export function simulatePlan(rawPlan) {
       expenses: round(expenses),
       events: yearEvents,
       eventAmount: round(eventAmount),
+      liabilityPayment: round(liabilityPayment),
+      liabilityPrincipal: liabilityRow?.liabilityPrincipal ?? 0,
+      liabilityInterest: liabilityRow?.liabilityInterest ?? 0,
       investmentGain: round(investmentGain),
       netCashflow: round(netCashflow),
-      closingAssets: round(assets)
+      closingAssets: round(assets),
+      closingDebt: liabilityRow?.closingDebt ?? 0,
+      netWorth: round(assets - (liabilityRow?.closingDebt ?? 0))
     });
   }
 
@@ -133,6 +275,10 @@ export function simulatePlan(rawPlan) {
       lowestAssets: lowest?.closingAssets ?? plan.initialAssets,
       lowestYear: lowest?.year ?? CURRENT_YEAR,
       firstDeficitYear: rows.find((row) => row.closingAssets < 0)?.year ?? null,
+      finalDebt: rows.at(-1)?.closingDebt ?? 0,
+      finalNetWorth: rows.at(-1)?.netWorth ?? plan.initialAssets,
+      totalLiabilityPayments: round(rows.reduce((sum, row) => sum + row.liabilityPayment, 0)),
+      totalLiabilityInterest: round(rows.reduce((sum, row) => sum + row.liabilityInterest, 0)),
       savingsRate: plan.annualIncome ? round(((plan.annualIncome - plan.annualExpenses) / plan.annualIncome) * 100) : 0,
       eventCoverageRate: simulatedEvents.length ? Math.round((coveredEvents / simulatedEvents.length) * 100) : 100,
       simulatedEventCount: simulatedEvents.length

@@ -49,7 +49,7 @@ sequenceDiagram
 金額はすべて万円、率はパーセントで保持します。
 UI、保存復元、試算はいずれも `normalizePlan` を通し、`PLAN_LIMITS` の境界内に丸めます。現在の上限は、金額 `0` から `100000` 万円、イベント金額 `-100000` から `100000` 万円、試算期間 `5` から `50` 年、率 `-20` から `20` パーセント、イベント最大 `30` 件です。非数値、`NaN`、`Infinity` は画面や試算行に出さず、既定値または境界値に正規化します。
 
-Phase 1の保存データは `schemaVersion: 1` のエンベロープで保持します。保存単位は匿名MVPの世帯とシナリオ配列で、計算入力は各Scenarioの `plan` に入ります。
+Phase 1以降の保存データは `schemaVersion: 1` のエンベロープで保持します。保存単位は匿名MVPの世帯とシナリオ配列で、計算入力は各Scenarioの `plan` に入ります。
 
 ```js
 {
@@ -80,6 +80,8 @@ erDiagram
   SAVE_DATA ||--o{ SCENARIO : contains
   SCENARIO ||--|| PLAN : wraps
   PLAN ||--o{ LIFE_EVENT : contains
+  PLAN ||--o{ LIABILITY : contains
+  LIABILITY ||--o{ RATE_SCHEDULE : contains
   PLAN ||--|{ CASHFLOW_ROW : generates
 
   SAVE_DATA {
@@ -107,6 +109,19 @@ erDiagram
     number inflationRate
     number investmentReturnRate
   }
+  LIABILITY {
+    string id
+    string type
+    number principal
+    string borrowedYearMonth
+    number termYears
+    string repaymentMethod
+    number annualRate
+  }
+  RATE_SCHEDULE {
+    string fromYearMonth
+    number annualRate
+  }
   LIFE_EVENT {
     string id
     number year
@@ -118,9 +133,12 @@ erDiagram
     number income
     number expenses
     number eventAmount
+    number liabilityPayment
     number investmentGain
     number netCashflow
     number closingAssets
+    number closingDebt
+    number netWorth
   }
 ```
 
@@ -132,12 +150,15 @@ flowchart TD
   Income[収入 = 初年度収入 x 収入成長率] --> Net
   Expense[生活支出 = 初年度支出 x 物価上昇率] --> Net
   Event[当年イベント金額] --> Net
+  Liability[ローン返済額] --> Net
   Return --> Net[年間収支を計算]
   Net --> Close[年末資産 = 期首資産 + 年間収支]
+  Liability --> Debt[年末負債]
+  Close --> Worth[純資産 = 年末資産 - 年末負債]
   Close --> Next[翌年の期首資産]
 ```
 
-負の資産にも同じ運用利回りが適用されるため、実質的には借入コスト相当として働きます。将来は負債を別エンティティとして扱う予定です。
+金融資産と負債は分けて扱います。`createMonthlyRepaymentSchedule` は住宅ローンの月次返済額、元金、利息、残高を生成し、年次試算は返済額を年間収支から差し引き、年末負債と純資産を表示します。固定金利は全期間へ同じ金利を適用し、金利スケジュールがある場合は指定年月以降の残期間で返済額を再計算します。
 
 ## セキュリティ基準線
 
@@ -154,3 +175,9 @@ Phase 0では匿名MVPとして扱える範囲に絞り、実名、住所、口�
 画面では現在の基本プランをIndexedDBへ自動保存し、使えない環境では `lifeplan-local-v1` へフォールバックします。シナリオ名、最終更新日時、シナリオ一覧、複製、削除、平文JSON退避/復元、全削除を扱えます。全削除はIndexedDBの現行データと新旧localStorageキーを削除し、初期状態へ戻します。
 
 容量不足や保存失敗は `#save-state` に表示し、JSON退避で復旧できる導線を残します。現在は匿名MVPの範囲に限定してブラウザ内保存を使い、実名、住所、口座番号、健康情報などの機密情報は保存対象外です。暗号化バックアップはPhase 3の保存強化として扱います。
+
+## Phase 2の負債モデル
+
+画面では住宅ローンを1本入力できます。借入額、借入年月、返済期間、返済方式、当初金利、金利変更月、変更後金利をScenarioの `plan.liabilities` に保存します。借入額が0の場合は負債なしとして扱います。
+
+月次返済予定表は `createMonthlyRepaymentSchedule` の結果をそのまま表示します。年次キャッシュフローではローン返済、年末負債、純資産を別列にし、金融資産だけの推移と負債控除後の見方を分離します。

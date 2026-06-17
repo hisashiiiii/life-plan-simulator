@@ -66,6 +66,18 @@
             <label>物価上昇率<input name="inflationRate" type="number" min="0" max="10" step="0.1" required /><span>%</span></label>
             <label>運用利回り<input name="investmentReturnRate" type="number" min="-20" max="20" step="0.1" required /><span>%</span></label>
           </div>
+          <div class="events-heading">
+            <div><h3>住宅ローン</h3><p>借入がない場合は借入額を0にします。</p></div>
+          </div>
+          <div class="input-grid mortgage-grid">
+            <label>借入額<input name="mortgagePrincipal" type="number" min="0" max="100000" step="10" /><span>万円</span></label>
+            <label>借入年月<input name="mortgageBorrowedYearMonth" type="month" min="1976-01" max="2126-12" /></label>
+            <label>返済期間<input name="mortgageTermYears" type="number" min="1" max="50" step="1" /><span>年</span></label>
+            <label>当初金利<input name="mortgageAnnualRate" type="number" min="0" max="20" step="0.1" /><span>%</span></label>
+            <label>金利変更月<input name="mortgageRateChangeYearMonth" type="month" min="2026-01" max="2126-12" /></label>
+            <label>変更後金利<input name="mortgageRateChangeAnnualRate" type="number" min="0" max="20" step="0.1" /><span>%</span></label>
+            <label>返済方式<select name="mortgageRepaymentMethod"><option value="equalPayment">元利均等</option><option value="equalPrincipal">元金均等</option></select></label>
+          </div>
           <div class="storage-notice" role="note">
             <strong>端末内保存の注意</strong>
             <p>入力内容はこのブラウザ内に平文保存されます。JSON退避ファイルも平文です。共有端末や他人が操作できる端末では使わないでください。</p>
@@ -103,8 +115,18 @@
         <div class="section-heading"><div><p class="eyebrow">04 / CASH FLOW</p><h2>年次キャッシュフロー</h2></div></div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>年</th><th>収入</th><th>生活支出</th><th>イベント</th><th>運用益</th><th>年間収支</th><th>年末資産</th></tr></thead>
+            <thead><tr><th>年</th><th>収入</th><th>生活支出</th><th>イベント</th><th>ローン返済</th><th>運用益</th><th>年間収支</th><th>年末資産</th><th>年末負債</th><th>純資産</th></tr></thead>
             <tbody id="cashflow-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-heading"><div><p class="eyebrow">05 / LOAN</p><h2>月次返済予定</h2></div></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>年月</th><th>金利</th><th>返済額</th><th>元金</th><th>利息</th><th>残高</th></tr></thead>
+            <tbody id="mortgage-body"></tbody>
           </table>
         </div>
       </section>

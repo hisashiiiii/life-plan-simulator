@@ -2,6 +2,7 @@ import {
   CURRENT_YEAR,
   DEFAULT_PLAN,
   createImprovedPlan,
+  createMonthlyRepaymentSchedule,
   createSaveData,
   deleteScenario,
   duplicateScenario,
@@ -68,12 +69,21 @@ function formatDateTime(value) {
 function syncForm() {
   const scenario = activeScenario();
   state = scenario.plan;
+  const mortgage = state.liabilities[0];
   scenarioNameInput.value = scenario.name;
   syncScenarioControls();
   Object.entries(state).forEach(([key, value]) => {
     const input = form.elements.namedItem(key);
     if (input && key !== "events") input.value = value;
   });
+  form.elements.namedItem("mortgagePrincipal").value = mortgage?.principal ?? 0;
+  form.elements.namedItem("mortgageBorrowedYearMonth").value = mortgage?.borrowedYearMonth ?? `${CURRENT_YEAR}-01`;
+  form.elements.namedItem("mortgageTermYears").value = mortgage?.termYears ?? 35;
+  form.elements.namedItem("mortgageAnnualRate").value = mortgage?.annualRate ?? 1;
+  form.elements.namedItem("mortgageRepaymentMethod").value = mortgage?.repaymentMethod ?? "equalPayment";
+  const rateChange = mortgage?.rateSchedule?.[0];
+  form.elements.namedItem("mortgageRateChangeYearMonth").value = rateChange?.fromYearMonth ?? "";
+  form.elements.namedItem("mortgageRateChangeAnnualRate").value = rateChange?.annualRate ?? "";
   eventList.replaceChildren();
   state.events.forEach(addEventRow);
 }
@@ -93,8 +103,27 @@ function addEventRow(event = { id: crypto.randomUUID(), year: CURRENT_YEAR + 1, 
 
 function readForm() {
   const data = new FormData(form);
+  const mortgagePrincipal = Number(data.get("mortgagePrincipal"));
+  const mortgageRateChangeYearMonth = data.get("mortgageRateChangeYearMonth");
+  const mortgageRateChangeAnnualRate = data.get("mortgageRateChangeAnnualRate");
+  const liabilities = mortgagePrincipal > 0 ? [{
+    id: "mortgage-main",
+    type: "mortgage",
+    name: "住宅ローン",
+    principal: mortgagePrincipal,
+    borrowedYearMonth: data.get("mortgageBorrowedYearMonth"),
+    termYears: data.get("mortgageTermYears"),
+    annualRate: data.get("mortgageAnnualRate"),
+    repaymentMethod: data.get("mortgageRepaymentMethod"),
+    rateType: mortgageRateChangeYearMonth ? "scheduled" : "fixed",
+    rateSchedule: mortgageRateChangeYearMonth ? [{
+      fromYearMonth: mortgageRateChangeYearMonth,
+      annualRate: mortgageRateChangeAnnualRate
+    }] : []
+  }] : [];
   return normalizePlan({
     ...Object.fromEntries(data.entries()),
+    liabilities,
     events: [...eventList.querySelectorAll(".event-row")].map((row) => ({
       id: row.dataset.id,
       year: row.querySelector('[data-field="year"]').value,
@@ -170,8 +199,8 @@ function renderChart(baseRows, altRows) {
 function renderMetrics(metrics, healthy) {
   document.querySelector("#metric-grid").replaceChildren(
     metric("現在の金融資産", formatMoney(state.initialAssets), "入力時点"),
-    metric(`${state.years}年後の予測資産`, formatMoney(metrics.finalAssets), `運用利回り ${state.investmentReturnRate}%`, healthy ? "positive" : "negative"),
-    metric("初年度の貯蓄率", `${metrics.savingsRate}%`, "イベント・運用益を除く", metrics.savingsRate >= 20 ? "positive" : "warning"),
+    metric(`${state.years}年後の純資産`, formatMoney(metrics.finalNetWorth), `年末負債 ${formatMoney(metrics.finalDebt)}`, healthy ? "positive" : "negative"),
+    metric("ローン総利息", formatMoney(metrics.totalLiabilityInterest), `返済総額 ${formatMoney(metrics.totalLiabilityPayments)}`, metrics.totalLiabilityInterest === 0 ? "positive" : "warning"),
     metric("イベント対応率", `${metrics.eventCoverageRate}%`, `${metrics.simulatedEventCount}件を試算`, metrics.eventCoverageRate === 100 ? "positive" : "warning")
   );
 }
@@ -207,9 +236,40 @@ function renderCashflow(rows) {
       createElement("td", { text: formatMoney(row.income) }),
       createElement("td", { text: formatMoney(row.expenses) }),
       eventCell,
+      createElement("td", { text: formatMoney(row.liabilityPayment) }),
       createElement("td", { text: formatMoney(row.investmentGain, true) }),
       createElement("td", { className: row.netCashflow >= 0 ? "positive" : "negative", text: formatMoney(row.netCashflow, true) }),
-      createElement("td", { text: formatMoney(row.closingAssets) })
+      createElement("td", { text: formatMoney(row.closingAssets) }),
+      createElement("td", { text: formatMoney(row.closingDebt) }),
+      createElement("td", { text: formatMoney(row.netWorth) })
+    );
+    fragment.append(tableRow);
+  });
+  body.replaceChildren(fragment);
+}
+
+function renderMortgageSchedule() {
+  const body = document.querySelector("#mortgage-body");
+  const liability = state.liabilities[0];
+  if (!liability) {
+    const tableRow = createElement("tr");
+    const cell = createElement("td", { text: "住宅ローンは未入力です。" });
+    cell.colSpan = 6;
+    tableRow.append(cell);
+    body.replaceChildren(tableRow);
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  createMonthlyRepaymentSchedule(liability).forEach((row) => {
+    const tableRow = createElement("tr");
+    tableRow.append(
+      createElement("td", { text: row.yearMonth }),
+      createElement("td", { text: `${row.annualRate}%` }),
+      createElement("td", { text: formatMoney(row.payment) }),
+      createElement("td", { text: formatMoney(row.principal) }),
+      createElement("td", { text: formatMoney(row.interest) }),
+      createElement("td", { text: formatMoney(row.balance) })
     );
     fragment.append(tableRow);
   });
@@ -230,6 +290,7 @@ function render() {
   setText("#alt-final", formatMoney(improved.metrics.finalAssets));
   setText("#scenario-diff", `基本プラン比 ${formatMoney(improved.metrics.finalAssets - metrics.finalAssets, true)}`);
   renderCashflow(base.rows);
+  renderMortgageSchedule();
   renderChart(base.rows, improved.rows);
 }
 
