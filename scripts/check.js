@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-const requiredFiles = ["index.html", "src/app.js", "src/domain.js", "src/storage.js", "src/styles.css", "README.md", "docs/ARCHITECTURE.md", "docs/IMPROVEMENTS.md"];
+const requiredFiles = ["index.html", "src/app.js", "src/domain.js", "src/storage.js", "src/styles.css", "README.md", "docs/ARCHITECTURE.md", "docs/IMPROVEMENTS.md", "package.json"];
 const contents = await Promise.all(requiredFiles.map(async (file) => [file, await readFile(file, "utf8")]));
 const empty = contents.filter(([, content]) => content.trim().length === 0).map(([file]) => file);
 if (empty.length) throw new Error(`Empty required files: ${empty.join(", ")}`);
@@ -34,5 +34,9 @@ for (const limit of ["PLAN_LIMITS", "moneyMax", "rateMin", "rateMax", "eventMaxC
 const server = await readFile("scripts/serve.js", "utf8");
 for (const header of ["Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy", "X-Frame-Options", "Permissions-Policy"]) {
   if (!server.includes(header)) throw new Error(`Missing security header in scripts/serve.js: ${header}`);
+}
+const pkg = JSON.parse(contents.find(([file]) => file === "package.json")[1]);
+if (pkg.dependencies || pkg.devDependencies) {
+  throw new Error("Phase 4 keeps the app dependency-light; unexpected package dependencies found.");
 }
 console.log(`Static checks passed (${requiredFiles.length} required files).`);
