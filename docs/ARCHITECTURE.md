@@ -8,9 +8,9 @@ MVPでは静的配信可能なクライアント完結構成を採用しまし�
 flowchart LR
   User[利用者] --> UI[index.html / app.js]
   UI --> Domain[domain.js\n正規化・年次試算]
-  UI --> StorageModule[storage.js\n保存契約・移行・破損ガード]
+  UI --> StorageModule[storage.js\n保存契約・IndexedDB・移行・破損ガード]
   Domain --> UI
-  StorageModule <--> Storage[(Local Storage\nschemaVersion付き匿名MVP保存)]
+  StorageModule <--> Storage[(IndexedDB / Local Storage\nschemaVersion付き匿名MVP保存)]
   UI --> View[サマリー・SVGグラフ・収支表]
   Tests[node:test] --> Domain
   Check[npm run check] --> Tests
@@ -72,7 +72,7 @@ Phase 1の保存データは `schemaVersion: 1` のエンベロープで保持�
 }
 ```
 
-`src/storage.js` は新キー `lifeplan-local-v1` を正本にします。旧キー `lifeplan-mvp-v1` だけが存在する場合は、読み込み時に `schemaVersion: 1` へ移行し、成功後に旧キーを削除します。新形式の破損JSONとサイズ超過は削除して初期化し、未知の `schemaVersion` や `currencyUnit` は内容を壊さず初期表示と明確な状態メッセージを返します。
+`src/storage.js` はIndexedDBの `lifeplan-simulator/save-data` を優先し、利用できない場合はlocalStorageの新キー `lifeplan-local-v1` にフォールバックします。旧キー `lifeplan-mvp-v1` だけが存在する場合は、読み込み時に `schemaVersion: 1` へ移行し、成功後に旧キーを削除します。新形式の破損JSONとサイズ超過は削除して初期化し、未知の `schemaVersion` や `currencyUnit` は内容を壊さず初期表示と明確な状態メッセージを返します。
 
 ```mermaid
 erDiagram
@@ -146,11 +146,11 @@ Phase 0では匿名MVPとして扱える範囲に絞り、実名、住所、口�
 - 画面描画は `src/app.js` のDOM API、`textContent`、SVG DOMで行います。利用者入力をHTML文字列として挿入しません。
 - `npm run check` は `innerHTML` と `insertAdjacentHTML` の再混入、保存ガード、正規化制限、開発サーバーの基本HTTPセキュリティヘッダーを検査します。
 - `scripts/serve.js` はCSP、`X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy` を返します。
-- `src/storage.js` が `localStorage` の読み書きを担当します。匿名データの保存だけに使い、保存データには `schemaVersion`、`appVersion`、作成・更新日時、通貨単位、世帯、シナリオ配列を持たせます。破損JSONや上限超過は削除して初期値へ戻し、未知バージョンは保存内容を壊さず初期表示にします。
+- `src/storage.js` がIndexedDB優先のブラウザ保存、localStorageフォールバック、旧localStorage移行、JSON退避/復元を担当します。匿名データの保存だけに使い、保存データには `schemaVersion`、`appVersion`、作成・更新日時、通貨単位、世帯、シナリオ配列を持たせます。破損JSONや上限超過は初期値へ戻し、未知バージョンは保存内容を壊さず初期表示にします。
 - 画面には端末内保存の限界、共有端末で使わないこと、端末内データの削除方法を表示します。
 
 ## Phase 1のローカル保存
 
-画面では現在の基本プランを `lifeplan-local-v1` に自動保存します。シナリオ名、最終更新日時、シナリオ一覧、複製、削除、全削除を扱えます。全削除は新形式キーと旧形式キーを両方削除し、初期状態へ戻します。
+画面では現在の基本プランをIndexedDBへ自動保存し、使えない環境では `lifeplan-local-v1` へフォールバックします。シナリオ名、最終更新日時、シナリオ一覧、複製、削除、平文JSON退避/復元、全削除を扱えます。全削除はIndexedDBの現行データと新旧localStorageキーを削除し、初期状態へ戻します。
 
-容量不足や保存失敗は `#save-state` に表示します。現在は匿名MVPの範囲に限定して `localStorage` を使い、実名、住所、口座番号、健康情報などの機密情報は保存対象外です。IndexedDB、JSONインポート/エクスポート、暗号化バックアップは次段階の保存強化として扱います。
+容量不足や保存失敗は `#save-state` に表示し、JSON退避で復旧できる導線を残します。現在は匿名MVPの範囲に限定してブラウザ内保存を使い、実名、住所、口座番号、健康情報などの機密情報は保存対象外です。暗号化バックアップはPhase 3の保存強化として扱います。

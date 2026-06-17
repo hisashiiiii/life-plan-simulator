@@ -6,7 +6,7 @@ const empty = contents.filter(([, content]) => content.trim().length === 0).map(
 if (empty.length) throw new Error(`Empty required files: ${empty.join(", ")}`);
 
 const html = contents.find(([file]) => file === "index.html")[1];
-for (const id of ["plan-form", "event-list", "scenario-name", "scenario-list", "metric-grid", "asset-chart", "cashflow-body"]) {
+for (const id of ["plan-form", "event-list", "scenario-name", "scenario-list", "export-json-button", "import-json-button", "metric-grid", "asset-chart", "cashflow-body"]) {
   if (!html.includes(`id="${id}"`)) throw new Error(`Missing required UI element: ${id}`);
 }
 if (!html.includes('id="delete-data-button"')) throw new Error("Missing explicit local data deletion control.");
@@ -18,11 +18,11 @@ if (/\binnerHTML\b/.test(app) || /\binsertAdjacentHTML\b/.test(app)) {
 for (const safeRenderer of ["textContent", "createElement", "createElementNS", "replaceChildren"]) {
   if (!app.includes(safeRenderer)) throw new Error(`Missing safe rendering primitive in src/app.js: ${safeRenderer}`);
 }
-if (!app.includes("loadStoredData") || !app.includes("saveStoredData")) {
+if (!app.includes("createBrowserStorageAdapter") || !app.includes("exportSaveData") || !app.includes("importSaveData")) {
   throw new Error("src/app.js must use the storage guard module.");
 }
 const storage = contents.find(([file]) => file === "src/storage.js")[1];
-for (const storageGuard of ["STORAGE_MAX_BYTES", "storage.removeItem", "JSON.parse", "normalizePlan", "schemaVersion", "LEGACY_STORAGE_KEY"]) {
+for (const storageGuard of ["STORAGE_MAX_BYTES", "storage.removeItem", "JSON.parse", "normalizePlan", "schemaVersion", "LEGACY_STORAGE_KEY", "createIndexedDbAdapter", "exportSaveData", "importSaveData"]) {
   if (!storage.includes(storageGuard)) throw new Error(`Missing storage guard in src/storage.js: ${storageGuard}`);
 }
 

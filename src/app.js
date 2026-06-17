@@ -11,7 +11,12 @@ import {
   simulatePlan,
   updateScenarioPlan
 } from "./domain.js";
-import { deleteStoredData, loadStoredData, saveStoredData } from "./storage.js";
+import {
+  createBrowserStorageAdapter,
+  deleteStoredData,
+  exportSaveData,
+  importSaveData
+} from "./storage.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const form = document.querySelector("#plan-form");
@@ -19,7 +24,9 @@ const eventList = document.querySelector("#event-list");
 const eventTemplate = document.querySelector("#event-template");
 const scenarioNameInput = document.querySelector("#scenario-name");
 const scenarioList = document.querySelector("#scenario-list");
-let stored = loadStoredData(localStorage);
+const importJsonInput = document.querySelector("#import-json-input");
+const storageAdapter = await createBrowserStorageAdapter({ indexedDB, localStorage });
+let stored = await storageAdapter.load();
 let state = getActiveScenario(stored.data).plan;
 
 function defaultData() {
@@ -226,90 +233,125 @@ function render() {
   renderChart(base.rows, improved.rows);
 }
 
-function persistData(data) {
-  const result = saveStoredData(localStorage, data);
+function setSaveState(message, reset = false) {
+  const saveState = document.querySelector("#save-state");
+  saveState.textContent = message;
+  if (reset) setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
+}
+
+async function persistData(data) {
+  const result = await storageAdapter.save(data);
   if (!result.saved) {
-    document.querySelector("#save-state").textContent = result.message;
+    setSaveState(result.message);
     return false;
   }
   stored.data = result.data;
   return true;
 }
 
-function persistAndRender() {
+async function persistAndRender() {
   const scenario = activeScenario();
   const nextData = updateScenarioPlan(stored.data, scenario.id, readForm());
-  const saveState = document.querySelector("#save-state");
-  if (persistData(nextData)) saveState.textContent = "保存しました";
+  if (await persistData(nextData)) setSaveState("保存しました", true);
   state = activeScenario().plan;
   syncScenarioControls();
-  setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
   render();
 }
 
-form.addEventListener("input", persistAndRender);
-document.querySelector("#add-event-button").addEventListener("click", () => {
-  addEventRow();
+form.addEventListener("input", () => {
   persistAndRender();
 });
-eventList.addEventListener("click", (event) => {
+document.querySelector("#add-event-button").addEventListener("click", async () => {
+  addEventRow();
+  await persistAndRender();
+});
+eventList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {
     event.target.closest(".event-row").remove();
-    persistAndRender();
+    await persistAndRender();
   }
 });
-scenarioNameInput.addEventListener("input", () => {
+scenarioNameInput.addEventListener("input", async () => {
   const nextData = renameScenario(stored.data, stored.data.activeScenarioId, scenarioNameInput.value);
-  if (persistData(nextData)) {
+  if (await persistData(nextData)) {
     syncScenarioControls();
     render();
-    document.querySelector("#save-state").textContent = "シナリオ名を保存しました";
+    setSaveState("シナリオ名を保存しました");
   }
 });
-scenarioList.addEventListener("click", (event) => {
+scenarioList.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-scenario-id]");
   if (!button) return;
   stored.data = createSaveData({ ...stored.data, activeScenarioId: button.dataset.scenarioId });
-  persistData(stored.data);
+  await persistData(stored.data);
   syncForm();
   render();
 });
-document.querySelector("#duplicate-scenario-button").addEventListener("click", () => {
+document.querySelector("#duplicate-scenario-button").addEventListener("click", async () => {
   const nextData = duplicateScenario(stored.data, stored.data.activeScenarioId);
   if (nextData.activeScenarioId === stored.data.activeScenarioId && nextData.scenarios.length === stored.data.scenarios.length) {
-    document.querySelector("#save-state").textContent = "シナリオ数の上限です";
+    setSaveState("シナリオ数の上限です");
     return;
   }
-  if (persistData(nextData)) {
+  if (await persistData(nextData)) {
     syncForm();
     render();
-    document.querySelector("#save-state").textContent = "シナリオを複製しました";
+    setSaveState("シナリオを複製しました");
   }
 });
-document.querySelector("#delete-scenario-button").addEventListener("click", () => {
+document.querySelector("#delete-scenario-button").addEventListener("click", async () => {
   const nextData = deleteScenario(stored.data, stored.data.activeScenarioId);
-  if (persistData(nextData)) {
+  if (await persistData(nextData)) {
     syncForm();
     render();
-    document.querySelector("#save-state").textContent = "シナリオを削除しました";
+    setSaveState("シナリオを削除しました");
   }
 });
-document.querySelector("#reset-button").addEventListener("click", () => {
+document.querySelector("#reset-button").addEventListener("click", async () => {
   const scenario = activeScenario();
   stored.data = updateScenarioPlan(stored.data, scenario.id, normalizePlan(DEFAULT_PLAN));
-  persistData(stored.data);
+  await persistData(stored.data);
   syncForm();
   render();
 });
-document.querySelector("#delete-data-button").addEventListener("click", () => {
-  stored = deleteStoredData(localStorage);
+document.querySelector("#delete-data-button").addEventListener("click", async () => {
+  stored = await storageAdapter.delete();
+  deleteStoredData(localStorage);
   stored.data = defaultData();
   state = getActiveScenario(stored.data).plan;
   syncForm();
   render();
-  document.querySelector("#save-state").textContent = "端末内データを削除しました";
+  setSaveState("端末内データを削除しました");
+});
+document.querySelector("#export-json-button").addEventListener("click", () => {
+  const blob = new Blob([exportSaveData(stored.data)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = createElement("a");
+  link.href = url;
+  link.download = `lifeplan-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  setSaveState("平文JSONを退避しました");
+});
+document.querySelector("#import-json-button").addEventListener("click", () => {
+  importJsonInput.click();
+});
+importJsonInput.addEventListener("change", async () => {
+  const file = importJsonInput.files?.[0];
+  if (!file) return;
+  const imported = importSaveData(await file.text());
+  importJsonInput.value = "";
+  if (imported.status !== "imported") {
+    setSaveState("JSONを復元できませんでした");
+    return;
+  }
+  if (await persistData(imported.data)) {
+    syncForm();
+    render();
+    setSaveState("JSONを復元しました");
+  }
 });
 
 syncForm();
-document.querySelector("#save-state").textContent = stored.message;
+setSaveState(`${stored.message} (${storageAdapter.type})`);
 render();

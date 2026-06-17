@@ -6,6 +6,10 @@ import {
   STORAGE_KEY,
   STORAGE_MAX_BYTES,
   deleteStoredData,
+  exportSaveData,
+  importSaveData,
+  createIndexedDbAdapter,
+  createLocalStorageAdapter,
   loadStoredData,
   loadStoredPlan,
   saveStoredData,
@@ -105,4 +109,42 @@ test("旧API互換のloadStoredPlanとsaveStoredPlanも新形式を使う", () =
   assert.equal(result.saved, true);
   assert.equal(plan.annualIncome, 880);
   assert.equal(saved.scenarios[0].plan.annualIncome, 880);
+});
+
+test("JSONエクスポートとインポートは保存契約を正規化して検証する", () => {
+  const exported = exportSaveData(createSaveData({
+    scenarios: [
+      { id: "dup", name: "A", plan: { events: [{ id: "same", year: 2026, name: "A", amount: 1 }, { id: "same", year: 2027, name: "B", amount: 2 }] } },
+      { id: "dup", name: "B", plan: { annualIncome: "1e308", events: [] } }
+    ]
+  }));
+  const imported = importSaveData(exported);
+
+  assert.equal(imported.status, "imported");
+  assert.deepEqual(imported.data.scenarios.map((scenario) => scenario.id), ["dup", "dup-2"]);
+  assert.deepEqual(imported.data.scenarios[0].plan.events.map((event) => event.id), ["same", "same-2"]);
+  assert.equal(imported.data.scenarios[1].plan.annualIncome, 100000);
+});
+
+test("JSONインポートは破損JSONや未知スキーマを拒否する", () => {
+  assert.equal(importSaveData("{broken").status, "importFailed");
+  assert.equal(importSaveData(JSON.stringify({ schemaVersion: 999, currencyUnit: "JPY_10000" })).status, "importFailed");
+});
+
+test("localStorageアダプターは同じ保存契約で読み書きと削除を扱う", async () => {
+  const storage = createMemoryStorage();
+  const adapter = createLocalStorageAdapter(storage);
+  const saved = await adapter.save(createSaveData({ scenarios: [{ plan: { annualIncome: 910, events: [] } }] }));
+  const loaded = await adapter.load();
+  const deleted = await adapter.delete();
+
+  assert.equal(adapter.type, "localStorage");
+  assert.equal(saved.saved, true);
+  assert.equal(loaded.data.scenarios[0].plan.annualIncome, 910);
+  assert.equal(deleted.status, "empty");
+  assert.equal(storage.getItem(STORAGE_KEY), null);
+});
+
+test("IndexedDBアダプターはindexedDBがない環境では無効化できる", () => {
+  assert.equal(createIndexedDbAdapter(null), null);
 });

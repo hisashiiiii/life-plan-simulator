@@ -48,6 +48,11 @@
             <button id="duplicate-scenario-button" class="button secondary" type="button">複製</button>
             <button id="delete-scenario-button" class="button danger" type="button">削除</button>
           </div>
+          <div class="scenario-actions backup-actions">
+            <button id="export-json-button" class="button secondary" type="button">JSON退避</button>
+            <button id="import-json-button" class="button secondary" type="button">JSON復元</button>
+            <input id="import-json-input" type="file" accept="application/json,.json" hidden />
+          </div>
           <div id="scenario-list" class="scenario-list" role="list" aria-label="シナリオ一覧"></div>
         </div>
 
@@ -63,7 +68,7 @@
           </div>
           <div class="storage-notice" role="note">
             <strong>端末内保存の注意</strong>
-            <p>入力内容はこのブラウザのlocalStorageに平文保存されます。保存データはschemaVersion付きの匿名MVP形式です。共有端末や他人が操作できる端末では使わないでください。</p>
+            <p>入力内容はこのブラウザ内に平文保存されます。JSON退避ファイルも平文です。共有端末や他人が操作できる端末では使わないでください。</p>
             <button id="delete-data-button" class="button danger" type="button">端末内データを全削除</button>
           </div>
 

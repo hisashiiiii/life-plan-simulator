@@ -169,3 +169,26 @@ test("シナリオの更新、名称変更、複製、削除を正規化して�
   assert.equal(deleted.scenarios.length, 1);
   assert.equal(deleted.scenarios[0].id, "base");
 });
+
+test("インポートされた重複IDはシナリオとイベントの単位で再採番する", () => {
+  const data = createSaveData({
+    activeScenarioId: "same",
+    scenarios: [
+      {
+        id: "same",
+        name: "A",
+        plan: { events: [{ id: "dup", year: CURRENT_YEAR, name: "A", amount: 10 }, { id: "dup", year: CURRENT_YEAR + 1, name: "B", amount: 20 }] }
+      },
+      {
+        id: "same",
+        name: "B",
+        plan: { events: [{ id: "dup", year: CURRENT_YEAR, name: "C", amount: 30 }] }
+      }
+    ]
+  });
+
+  assert.deepEqual(data.scenarios.map((scenario) => scenario.id), ["same", "same-2"]);
+  assert.deepEqual(data.scenarios[0].plan.events.map((event) => event.id), ["dup", "dup-2"]);
+  assert.equal(data.scenarios[1].plan.events[0].id, "dup");
+  assert.equal(data.activeScenarioId, "same");
+});

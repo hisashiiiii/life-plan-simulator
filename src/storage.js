@@ -3,6 +3,9 @@ import { DEFAULT_PLAN, createSaveData, normalizePlan, normalizeSaveData, updateS
 export const STORAGE_KEY = "lifeplan-local-v1";
 export const LEGACY_STORAGE_KEY = "lifeplan-mvp-v1";
 export const STORAGE_MAX_BYTES = 100000;
+export const IDB_DATABASE_NAME = "lifeplan-simulator";
+export const IDB_DATABASE_VERSION = 1;
+export const IDB_STORE_NAME = "save-data";
 
 const statusMessages = {
   empty: "初期データで開始しました",
@@ -12,6 +15,9 @@ const statusMessages = {
   tooLarge: "保存データが上限を超えたため初期化しました",
   unsupported: "未対応の保存データ形式のため初期状態で表示しています",
   saveFailed: "保存できませんでした",
+  importFailed: "インポートできませんでした",
+  exported: "JSONをエクスポートしました",
+  imported: "JSONをインポートしました",
   saved: "保存しました"
 };
 
@@ -38,13 +44,26 @@ function serializeData(data) {
   return { normalized, serialized };
 }
 
+export function exportSaveData(data) {
+  return JSON.stringify(normalizeSaveData(data), null, 2);
+}
+
+export function importSaveData(text) {
+  try {
+    const parsed = JSON.parse(text);
+    return result("imported", normalizeSaveData(parsed));
+  } catch (error) {
+    return result("importFailed", defaultData(), { error });
+  }
+}
+
 function removeNewData(storage) {
   storage.removeItem(STORAGE_KEY);
 }
 
-function loadNewData(storage, saved) {
+function loadSerializedData(saved, removeData) {
   if (byteLength(saved) > STORAGE_MAX_BYTES) {
-    removeNewData(storage);
+    removeData();
     return result("tooLarge");
   }
   try {
@@ -53,9 +72,13 @@ function loadNewData(storage, saved) {
     if (/Unsupported schemaVersion|Unsupported currencyUnit/.test(error.message)) {
       return result("unsupported", defaultData(), { error });
     }
-    removeNewData(storage);
+    removeData();
     return result("corrupted", defaultData(), { error });
   }
+}
+
+function loadNewData(storage, saved) {
+  return loadSerializedData(saved, () => removeNewData(storage));
 }
 
 function migrateLegacyPlan(storage, saved) {
@@ -121,4 +144,110 @@ export function saveStoredPlan(storage, plan) {
   const data = updateScenarioPlan(loaded.data, scenario.id, plan);
   const saved = saveStoredData(storage, data);
   return { saved: saved.saved, plan: saved.data.scenarios[0].plan };
+}
+
+function requestToPromise(request) {
+  return new Promise((resolve, reject) => {
+    request.addEventListener("success", () => resolve(request.result), { once: true });
+    request.addEventListener("error", () => reject(request.error), { once: true });
+  });
+}
+
+export function createIndexedDbAdapter(indexedDB, options = {}) {
+  if (!indexedDB) return null;
+  const databaseName = options.databaseName || IDB_DATABASE_NAME;
+  const storeName = options.storeName || IDB_STORE_NAME;
+  const key = options.key || STORAGE_KEY;
+  let openPromise;
+
+  function openDatabase() {
+    if (openPromise) return openPromise;
+    openPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(databaseName, IDB_DATABASE_VERSION);
+      request.addEventListener("upgradeneeded", () => {
+        request.result.createObjectStore(storeName);
+      }, { once: true });
+      request.addEventListener("success", () => resolve(request.result), { once: true });
+      request.addEventListener("error", () => reject(request.error), { once: true });
+      request.addEventListener("blocked", () => reject(new Error("IndexedDB upgrade blocked")), { once: true });
+    });
+    return openPromise;
+  }
+
+  async function withStore(mode, callback) {
+    const database = await openDatabase();
+    const transaction = database.transaction(storeName, mode);
+    const store = transaction.objectStore(storeName);
+    const value = await callback(store);
+    await new Promise((resolve, reject) => {
+      transaction.addEventListener("complete", resolve, { once: true });
+      transaction.addEventListener("abort", () => reject(transaction.error), { once: true });
+      transaction.addEventListener("error", () => reject(transaction.error), { once: true });
+    });
+    return value;
+  }
+
+  return {
+    type: "indexeddb",
+    async load() {
+      try {
+        const saved = await withStore("readonly", (store) => requestToPromise(store.get(key)));
+        if (!saved) return result("empty");
+        return loadSerializedData(saved, () => {
+          withStore("readwrite", (store) => requestToPromise(store.delete(key))).catch(() => {});
+        });
+      } catch (error) {
+        return result("saveFailed", defaultData(), { error });
+      }
+    },
+    async save(data) {
+      try {
+        const { normalized, serialized } = serializeData(data);
+        await withStore("readwrite", (store) => requestToPromise(store.put(serialized, key)));
+        return { saved: true, status: "saved", message: statusMessages.saved, data: normalized };
+      } catch (error) {
+        return {
+          saved: false,
+          status: error.code === "tooLarge" ? "tooLarge" : "saveFailed",
+          message: error.code === "tooLarge" ? "保存上限を超えたため未保存です" : "ブラウザへ保存できませんでした。JSONエクスポートで退避できます。",
+          data,
+          error
+        };
+      }
+    },
+    async delete() {
+      try {
+        await withStore("readwrite", (store) => requestToPromise(store.delete(key)));
+      } catch {
+        // Deletion still clears the in-memory UI through the returned default data.
+      }
+      return result("empty");
+    }
+  };
+}
+
+export function createLocalStorageAdapter(storage) {
+  return {
+    type: "localStorage",
+    load: async () => loadStoredData(storage),
+    save: async (data) => saveStoredData(storage, data),
+    delete: async () => deleteStoredData(storage)
+  };
+}
+
+export async function createBrowserStorageAdapter({ indexedDB, localStorage } = globalThis) {
+  const indexedDbAdapter = createIndexedDbAdapter(indexedDB);
+  if (indexedDbAdapter) {
+    const loaded = await indexedDbAdapter.load();
+    if (loaded.status !== "saveFailed") {
+      const legacy = loadStoredData(localStorage);
+      if (loaded.status === "empty" && ["loaded", "migrated"].includes(legacy.status)) {
+        await indexedDbAdapter.save(legacy.data);
+        deleteStoredData(localStorage);
+        return indexedDbAdapter;
+      }
+      return indexedDbAdapter;
+    }
+  }
+  return createLocalStorageAdapter(localStorage);
 }

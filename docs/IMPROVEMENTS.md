@@ -140,7 +140,7 @@ Web Cryptoは低水準APIであり鍵管理を誤りやすい。暗号化機能�
 
 - `src/app.js` は `createElement`、`createElementNS`、`textContent`、`replaceChildren` で画面を構築し、`innerHTML` と `insertAdjacentHTML` の再混入は `npm run check` で検出する。
 - `src/domain.js` の `PLAN_LIMITS` が金額、率、年、イベント名、イベントID、イベント件数の境界を持つ。UIの数値は万円、率はパーセントで受け取り、非有限値は既定値または上限下限へ丸める。
-- `src/storage.js` は `localStorage` を匿名MVP用の一時保存に限定して扱う。保存データが `STORAGE_MAX_BYTES` を超える場合やJSONとして壊れている場合は削除して初期値に戻す。
+- `src/storage.js` は保存契約、IndexedDBアダプター、localStorage移行・フォールバック、平文JSONの入出力を担当する。保存データが `STORAGE_MAX_BYTES` を超える場合やJSONとして壊れている場合は初期値に戻す。
 - 開発サーバーは `Content-Security-Policy`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Frame-Options: DENY`、`Permissions-Policy` を返す。
 - 旧内容の `docs/improvements.html` は削除した。ロードマップ正本はこの `docs/IMPROVEMENTS.md` とする。
 
@@ -154,19 +154,20 @@ Web Cryptoは低水準APIであり鍵管理を誤りやすい。暗号化機能�
 - [x] 旧 `lifeplan-mvp-v1` から一度だけ移行し、成功後に旧データを削除する。
 - [x] 破損データ、未知バージョン、サイズ超過、全削除のテストを追加する。
 - [x] 保存失敗と容量超過を画面の保存状態へ表示する。
-- [ ] IndexedDBアダプター対応に拡張する。
-- [ ] JSONエクスポート・インポート、スキーマ検証、重複ID再採番を実装する。
-- [ ] private browsing時のブラウザ別挙動を確認し、復旧可能な案内を追加する。
+- [x] IndexedDBアダプター対応に拡張する。
+- [x] JSONエクスポート・インポート、スキーマ検証、重複ID再採番を実装する。
+- [x] private browsingや容量不足時に、保存失敗を表示しJSON退避で復旧できる案内を追加する。
 
 完了条件: 更新・再読込・移行・破損・削除を自動テストし、ブラウザデータ削除時の復元手順が文書化されている。
 
 実装メモ:
 
 - `src/domain.js` は `SCHEMA_VERSION`、`CURRENCY_UNIT`、Household/Scenario/SaveDataの正規化、シナリオ更新・名称変更・複製・削除を持つ。金額は万円、率はパーセントのまま `normalizePlan` を通す。
-- `src/storage.js` は新キー `lifeplan-local-v1` を使う。旧キー `lifeplan-mvp-v1` だけが存在する場合は読み込み時に新形式へ移行し、成功後に旧キーを削除する。
+- `src/storage.js` はIndexedDBの `lifeplan-simulator/save-data` を優先し、利用できない場合は新キー `lifeplan-local-v1` のlocalStorageへフォールバックする。旧キー `lifeplan-mvp-v1` だけが存在する場合は読み込み時に新形式へ移行し、成功後に旧キーを削除する。
 - 新形式の破損JSONとサイズ超過は削除して初期化する。未知の `schemaVersion` や `currencyUnit` は将来形式のデータを壊さないよう削除せず、初期状態で表示し、状態メッセージを返す。
-- 画面ではシナリオ名、最終更新日時、シナリオ一覧、複製、削除、端末内データ全削除を扱う。全削除は新旧キーを両方削除し、初期データに戻す。
-- IndexedDB、JSONインポート/エクスポート、暗号化バックアップは未実装であり、個人情報や機密情報を扱う前に追加する。
+- 画面ではシナリオ名、最終更新日時、シナリオ一覧、複製、削除、端末内データ全削除、平文JSON退避/復元を扱う。全削除はIndexedDBの現行データと新旧localStorageキーを削除し、初期データに戻す。
+- JSON復元は `schemaVersion` と `currencyUnit` を検証し、正規化時に重複したScenario IDとEvent IDを再採番する。
+- 暗号化バックアップは未実装であり、個人情報や機密情報を扱う前にPhase 3で追加する。Phase 1のJSON退避は平文であることを画面文言とファイル名で明示する。
 
 ### Phase 2: 計算モデルの実用化
 

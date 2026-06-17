@@ -57,8 +57,21 @@ const createId = (prefix) => {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
 };
+const uniqueId = (id, seen, prefix) => {
+  const base = normalizeText(id, createId(prefix), PLAN_LIMITS.eventIdMaxLength);
+  let candidate = base;
+  let count = 2;
+  while (seen.has(candidate)) {
+    const suffix = `-${count}`;
+    candidate = `${base.slice(0, PLAN_LIMITS.eventIdMaxLength - suffix.length)}${suffix}`;
+    count += 1;
+  }
+  seen.add(candidate);
+  return candidate;
+};
 
 export function normalizePlan(input = {}) {
+  const eventIds = new Set();
   return {
     initialAssets: clampNumber(input.initialAssets, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.initialAssets),
     annualIncome: clampNumber(input.annualIncome, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.annualIncome),
@@ -70,7 +83,7 @@ export function normalizePlan(input = {}) {
     events: Array.isArray(input.events) ? input.events
       .slice(0, PLAN_LIMITS.eventMaxCount)
       .map((event, index) => ({
-        id: normalizeText(event.id, `event-${index}`, PLAN_LIMITS.eventIdMaxLength),
+        id: uniqueId(event.id || `event-${index}`, eventIds, "event"),
         year: Math.round(number(event.year, CURRENT_YEAR)),
         name: normalizeText(event.name, "名称未設定", PLAN_LIMITS.eventNameMaxLength),
         amount: clampNumber(event.amount, PLAN_LIMITS.eventAmountMin, PLAN_LIMITS.eventAmountMax)
@@ -157,8 +170,12 @@ export function normalizeScenario(input = {}, fallbackName = "基本プラン") 
 
 export function createSaveData({ household = DEFAULT_HOUSEHOLD, scenarios, appVersion = APP_VERSION, createdAt, updatedAt, activeScenarioId } = {}) {
   const now = new Date().toISOString();
+  const scenarioIds = new Set();
   const normalizedScenarios = Array.isArray(scenarios) && scenarios.length
-    ? scenarios.slice(0, MODEL_LIMITS.scenarioMaxCount).map((scenario, index) => normalizeScenario(scenario, index === 0 ? "基本プラン" : `シナリオ${index + 1}`))
+    ? scenarios.slice(0, MODEL_LIMITS.scenarioMaxCount).map((scenario, index) => {
+      const normalized = normalizeScenario(scenario, index === 0 ? "基本プラン" : `シナリオ${index + 1}`);
+      return { ...normalized, id: uniqueId(normalized.id, scenarioIds, "scenario") };
+    })
     : [createScenario({ createdAt: createdAt || now, updatedAt: updatedAt || now })];
   const activeId = normalizedScenarios.some((scenario) => scenario.id === activeScenarioId)
     ? activeScenarioId
