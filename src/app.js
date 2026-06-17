@@ -15,7 +15,10 @@ import {
 import {
   createBrowserStorageAdapter,
   deleteStoredData,
+  exportCashflowCsv,
+  exportEncryptedSaveData,
   exportSaveData,
+  importEncryptedSaveData,
   importSaveData
 } from "./storage.js";
 
@@ -26,6 +29,7 @@ const eventTemplate = document.querySelector("#event-template");
 const scenarioNameInput = document.querySelector("#scenario-name");
 const scenarioList = document.querySelector("#scenario-list");
 const importJsonInput = document.querySelector("#import-json-input");
+const importEncryptedInput = document.querySelector("#import-encrypted-input");
 const storageAdapter = await createBrowserStorageAdapter({ indexedDB, localStorage });
 let stored = await storageAdapter.load();
 let state = getActiveScenario(stored.data).plan;
@@ -300,6 +304,16 @@ function setSaveState(message, reset = false) {
   if (reset) setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
 }
 
+function downloadTextFile(filename, text, type) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const link = createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 async function persistData(data) {
   const result = await storageAdapter.save(data);
   if (!result.saved) {
@@ -385,13 +399,7 @@ document.querySelector("#delete-data-button").addEventListener("click", async ()
   setSaveState("端末内データを削除しました");
 });
 document.querySelector("#export-json-button").addEventListener("click", () => {
-  const blob = new Blob([exportSaveData(stored.data)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = createElement("a");
-  link.href = url;
-  link.download = `lifeplan-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
+  downloadTextFile(`lifeplan-backup-${new Date().toISOString().slice(0, 10)}.json`, exportSaveData(stored.data), "application/json");
   setSaveState("平文JSONを退避しました");
 });
 document.querySelector("#import-json-button").addEventListener("click", () => {
@@ -411,6 +419,50 @@ importJsonInput.addEventListener("change", async () => {
     render();
     setSaveState("JSONを復元しました");
   }
+});
+document.querySelector("#export-encrypted-button").addEventListener("click", async () => {
+  const passphrase = prompt("暗号化バックアップのパスフレーズを入力してください");
+  if (!passphrase) {
+    setSaveState("暗号化を中止しました");
+    return;
+  }
+  try {
+    const encrypted = await exportEncryptedSaveData(stored.data, passphrase);
+    downloadTextFile(`lifeplan-encrypted-${new Date().toISOString().slice(0, 10)}.json`, encrypted, "application/json");
+    setSaveState("暗号化JSONを退避しました");
+  } catch {
+    setSaveState("暗号化JSONを作成できませんでした");
+  }
+});
+document.querySelector("#import-encrypted-button").addEventListener("click", () => {
+  importEncryptedInput.click();
+});
+importEncryptedInput.addEventListener("change", async () => {
+  const file = importEncryptedInput.files?.[0];
+  if (!file) return;
+  const passphrase = prompt("暗号化バックアップのパスフレーズを入力してください");
+  importEncryptedInput.value = "";
+  if (!passphrase) {
+    setSaveState("暗号化JSONの復元を中止しました");
+    return;
+  }
+  const imported = await importEncryptedSaveData(await file.text(), passphrase);
+  if (imported.status !== "decrypted") {
+    setSaveState("暗号化JSONを復元できませんでした");
+    return;
+  }
+  if (await persistData(imported.data)) {
+    syncForm();
+    render();
+    setSaveState("暗号化JSONを復元しました");
+  }
+});
+document.querySelector("#export-csv-button").addEventListener("click", () => {
+  downloadTextFile(`lifeplan-cashflow-${new Date().toISOString().slice(0, 10)}.csv`, exportCashflowCsv(simulatePlan(state).rows), "text/csv");
+  setSaveState("CSVを出力しました");
+});
+document.querySelector("#print-report-button").addEventListener("click", () => {
+  window.print();
 });
 
 syncForm();

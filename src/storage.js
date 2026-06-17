@@ -6,6 +6,7 @@ export const STORAGE_MAX_BYTES = 100000;
 export const IDB_DATABASE_NAME = "lifeplan-simulator";
 export const IDB_DATABASE_VERSION = 1;
 export const IDB_STORE_NAME = "save-data";
+export const ENCRYPTED_BACKUP_FORMAT = "lifeplan-encrypted-v1";
 
 const statusMessages = {
   empty: "初期データで開始しました",
@@ -18,11 +19,29 @@ const statusMessages = {
   importFailed: "インポートできませんでした",
   exported: "JSONをエクスポートしました",
   imported: "JSONをインポートしました",
+  encrypted: "暗号化JSONをエクスポートしました",
+  decrypted: "暗号化JSONを復元しました",
   saved: "保存しました"
 };
 
 function byteLength(value) {
   return new TextEncoder().encode(value).length;
+}
+
+function bytesToBase64(bytes) {
+  if (globalThis.btoa) {
+    let binary = "";
+    bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
+    return globalThis.btoa(binary);
+  }
+  return Buffer.from(bytes).toString("base64");
+}
+
+function base64ToBytes(value) {
+  if (globalThis.atob) {
+    return Uint8Array.from(globalThis.atob(value), (char) => char.charCodeAt(0));
+  }
+  return Uint8Array.from(Buffer.from(value, "base64"));
 }
 
 function defaultData() {
@@ -52,6 +71,93 @@ export function importSaveData(text) {
   try {
     const parsed = JSON.parse(text);
     return result("imported", normalizeSaveData(parsed));
+  } catch (error) {
+    return result("importFailed", defaultData(), { error });
+  }
+}
+
+export function escapeCsvCell(value) {
+  const text = String(value ?? "");
+  const safeText = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safeText.replaceAll('"', '""')}"`;
+}
+
+export function exportCashflowCsv(rows) {
+  const header = ["年", "収入", "生活支出", "イベント", "ローン返済", "運用益", "年間収支", "年末資産", "年末負債", "純資産"];
+  const lines = [header, ...rows.map((row) => [
+    row.year,
+    row.income,
+    row.expenses,
+    row.eventAmount,
+    row.liabilityPayment,
+    row.investmentGain,
+    row.netCashflow,
+    row.closingAssets,
+    row.closingDebt,
+    row.netWorth
+  ])];
+  return lines.map((line) => line.map(escapeCsvCell).join(",")).join("\n");
+}
+
+async function deriveBackupKey(passphrase, salt, cryptoApi) {
+  const keyMaterial = await cryptoApi.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(passphrase),
+    "PBKDF2",
+    false,
+    ["deriveKey"]
+  );
+  return cryptoApi.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" },
+    keyMaterial,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+function requireCrypto(cryptoApi) {
+  if (!cryptoApi?.subtle || !cryptoApi.getRandomValues) {
+    throw new Error("Web Crypto API is unavailable");
+  }
+  return cryptoApi;
+}
+
+export async function exportEncryptedSaveData(data, passphrase, cryptoApi = globalThis.crypto) {
+  const normalized = normalizeSaveData(data);
+  if (!String(passphrase || "").trim()) throw new Error("Passphrase is required");
+  const api = requireCrypto(cryptoApi);
+  const salt = api.getRandomValues(new Uint8Array(16));
+  const iv = api.getRandomValues(new Uint8Array(12));
+  const key = await deriveBackupKey(passphrase, salt, api);
+  const cipherText = await api.subtle.encrypt(
+    { name: "AES-GCM", iv },
+    key,
+    new TextEncoder().encode(exportSaveData(normalized))
+  );
+  return JSON.stringify({
+    format: ENCRYPTED_BACKUP_FORMAT,
+    kdf: "PBKDF2-SHA256",
+    iterations: 120000,
+    cipher: "AES-GCM",
+    salt: bytesToBase64(salt),
+    iv: bytesToBase64(iv),
+    data: bytesToBase64(new Uint8Array(cipherText))
+  }, null, 2);
+}
+
+export async function importEncryptedSaveData(text, passphrase, cryptoApi = globalThis.crypto) {
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed.format !== ENCRYPTED_BACKUP_FORMAT) throw new Error("Unsupported encrypted backup format");
+    if (!String(passphrase || "").trim()) throw new Error("Passphrase is required");
+    const api = requireCrypto(cryptoApi);
+    const salt = base64ToBytes(parsed.salt);
+    const iv = base64ToBytes(parsed.iv);
+    const cipherText = base64ToBytes(parsed.data);
+    const key = await deriveBackupKey(passphrase, salt, api);
+    const plain = await api.subtle.decrypt({ name: "AES-GCM", iv }, key, cipherText);
+    return result("decrypted", normalizeSaveData(JSON.parse(new TextDecoder().decode(plain))));
   } catch (error) {
     return result("importFailed", defaultData(), { error });
   }

@@ -6,7 +6,11 @@ import {
   STORAGE_KEY,
   STORAGE_MAX_BYTES,
   deleteStoredData,
+  escapeCsvCell,
+  exportCashflowCsv,
+  exportEncryptedSaveData,
   exportSaveData,
+  importEncryptedSaveData,
   importSaveData,
   createIndexedDbAdapter,
   createLocalStorageAdapter,
@@ -147,4 +151,45 @@ test("localStorageアダプターは同じ保存契約で読み書きと削除�
 
 test("IndexedDBアダプターはindexedDBがない環境では無効化できる", () => {
   assert.equal(createIndexedDbAdapter(null), null);
+});
+
+test("CSVエクスポートは表計算ソフトの数式注入をエスケープする", () => {
+  assert.equal(escapeCsvCell("=1+1"), "\"'=1+1\"");
+  assert.equal(escapeCsvCell("+SUM(A1:A2)"), "\"'+SUM(A1:A2)\"");
+  assert.equal(escapeCsvCell("-10"), "\"'-10\"");
+  assert.equal(escapeCsvCell("@cmd"), "\"'@cmd\"");
+  assert.equal(escapeCsvCell("normal"), "\"normal\"");
+
+  const csv = exportCashflowCsv([{ year: "=2026", income: 1, expenses: 2, eventAmount: 3, liabilityPayment: 4, investmentGain: 5, netCashflow: 6, closingAssets: 7, closingDebt: 8, netWorth: 9 }]);
+  assert.match(csv, /"'=2026"/);
+});
+
+test("暗号化JSONバックアップは正しいパスフレーズで復元できる", async () => {
+  const data = createSaveData({ scenarios: [{ name: "暗号化", plan: { annualIncome: 990, events: [] } }] });
+  const encrypted = await exportEncryptedSaveData(data, "passphrase");
+  const restored = await importEncryptedSaveData(encrypted, "passphrase");
+
+  assert.match(encrypted, /lifeplan-encrypted-v1/);
+  assert.equal(restored.status, "decrypted");
+  assert.equal(restored.data.scenarios[0].name, "暗号化");
+  assert.equal(restored.data.scenarios[0].plan.annualIncome, 990);
+});
+
+test("暗号化JSONバックアップは誤パスフレーズと改ざんを拒否する", async () => {
+  const encrypted = await exportEncryptedSaveData(createSaveData(), "passphrase");
+  const wrong = await importEncryptedSaveData(encrypted, "wrong-passphrase");
+  const tamperedPayload = JSON.parse(encrypted);
+  tamperedPayload.data = tamperedPayload.data.replace(/[A-Za-z0-9]/, "A");
+  const tampered = await importEncryptedSaveData(JSON.stringify(tamperedPayload), "passphrase");
+
+  assert.equal(wrong.status, "importFailed");
+  assert.equal(tampered.status, "importFailed");
+});
+
+test("平文JSONの旧形式は従来のインポートで復元できる", () => {
+  const plain = exportSaveData(createSaveData({ scenarios: [{ plan: { annualIncome: 777, events: [] } }] }));
+  const imported = importSaveData(plain);
+
+  assert.equal(imported.status, "imported");
+  assert.equal(imported.data.scenarios[0].plan.annualIncome, 777);
 });
