@@ -7,7 +7,7 @@ MVPでは静的配信可能なクライアント完結構成を採用しまし�
 ```mermaid
 flowchart LR
   User[利用者] --> UI[index.html / app.js]
-  UI --> Domain[domain.js\n正規化・年次試算]
+  UI --> Domain[domain.js\n正規化・期間付き収支・年次試算]
   UI --> StorageModule[storage.js\n保存契約・IndexedDB・移行・破損ガード]
   Domain --> UI
   StorageModule <--> Storage[(IndexedDB / Local Storage\nschemaVersion付き匿名MVP保存)]
@@ -36,7 +36,7 @@ sequenceDiagram
   UI->>Domain: simulatePlan(plan)
   Domain-->>UI: 年次行と集計指標
   UI->>DOM: DOM APIとtextContentで描画
-  User->>UI: シナリオ名、前提、イベントを変更
+  User->>UI: シナリオ名、前提、期間付き収支、イベントを変更
   UI->>Store: サイズ上限内なら保存エンベロープを自動保存
   UI->>Domain: 再試算
   UI->>DOM: 結果を即時更新
@@ -47,7 +47,7 @@ sequenceDiagram
 ## データモデル
 
 金額はすべて万円、率はパーセントで保持します。
-UI、保存復元、試算はいずれも `normalizePlan` を通し、`PLAN_LIMITS` の境界内に丸めます。現在の上限は、金額 `0` から `100000` 万円、イベント金額 `-100000` から `100000` 万円、試算期間 `5` から `50` 年、率 `-20` から `20` パーセント、イベント最大 `30` 件です。非数値、`NaN`、`Infinity` は画面や試算行に出さず、既定値または境界値に正規化します。
+UI、保存復元、試算はいずれも `normalizePlan` を通し、`PLAN_LIMITS` の境界内に丸めます。現在の上限は、金額 `0` から `100000` 万円、イベント金額 `-100000` から `100000` 万円、試算期間 `5` から `50` 年、率 `-20` から `20` パーセント、イベント最大 `30` 件、期間付き収支最大 `20` 件です。非数値、`NaN`、`Infinity` は画面や試算行に出さず、既定値または境界値に正規化します。
 
 Phase 1以降の保存データは `schemaVersion: 1` のエンベロープで保持します。保存単位は匿名MVPの世帯とシナリオ配列で、計算入力は各Scenarioの `plan` に入ります。
 
@@ -72,7 +72,9 @@ Phase 1以降の保存データは `schemaVersion: 1` のエンベロープで�
 }
 ```
 
-`src/storage.js` はIndexedDBの `lifeplan-simulator/save-data` を優先し、利用できない場合はlocalStorageの新キー `lifeplan-local-v1` にフォールバックします。旧キー `lifeplan-mvp-v1` だけが存在する場合は、読み込み時に `schemaVersion: 1` へ移行し、成功後に旧キーを削除します。新形式の破損JSONとサイズ超過は削除して初期化し、未知の `schemaVersion` や `currencyUnit` は内容を壊さず初期表示と明確な状態メッセージを返します。
+`plan` は既存互換の `annualIncome` / `annualExpenses` をベース収支として保持し、追加で `recurringItems` を持てます。期間付き収支は `type: "income" | "expense"`、開始年、終了年、年額、成長率で表し、対象年の年次収入または生活支出へ合算します。開始年より終了年が前の旧データや破損データは、開始年単年の項目として安全に正規化します。
+
+`src/storage.js` はIndexedDBの `lifeplan-simulator/save-data` を優先し、利用できない場合はlocalStorageの新キー `lifeplan-local-v1` にフォールバックします。旧キー `lifeplan-mvp-v1` だけが存在する場合は、読み込み時に `schemaVersion: 1` へ移行し、成功後に旧キーを削除します。新形式の破損JSONとサイズ超過は削除して初期化し、未知の `schemaVersion` や `currencyUnit` は内容を壊さず初期表示と明確な状態メッセージを返します。平文JSON、暗号化JSON、CSV、印刷は利用者の明示操作だけで生成され、外部送信はしません。
 
 ```mermaid
 erDiagram
@@ -80,6 +82,7 @@ erDiagram
   SAVE_DATA ||--o{ SCENARIO : contains
   SCENARIO ||--|| PLAN : wraps
   PLAN ||--o{ LIFE_EVENT : contains
+  PLAN ||--o{ RECURRING_ITEM : contains
   PLAN ||--o{ LIABILITY : contains
   LIABILITY ||--o{ RATE_SCHEDULE : contains
   PLAN ||--|{ CASHFLOW_ROW : generates
@@ -108,6 +111,15 @@ erDiagram
     number incomeGrowthRate
     number inflationRate
     number investmentReturnRate
+  }
+  RECURRING_ITEM {
+    string id
+    string type
+    string name
+    number startYear
+    number endYear
+    number annualAmount
+    number growthRate
   }
   LIABILITY {
     string id
@@ -147,8 +159,8 @@ erDiagram
 ```mermaid
 flowchart TD
   Start[期首資産] --> Return[運用益 = 期首資産 x 利回り]
-  Income[収入 = 初年度収入 x 収入成長率] --> Net
-  Expense[生活支出 = 初年度支出 x 物価上昇率] --> Net
+  Income[収入 = 初年度収入 x 収入成長率 + 期間付き収入] --> Net
+  Expense[生活支出 = 初年度支出 x 物価上昇率 + 期間付き支出] --> Net
   Event[当年イベント金額] --> Net
   Liability[ローン返済額] --> Net
   Return --> Net[年間収支を計算]
@@ -158,7 +170,7 @@ flowchart TD
   Close --> Next[翌年の期首資産]
 ```
 
-金融資産と負債は分けて扱います。`createMonthlyRepaymentSchedule` は住宅ローンの月次返済額、元金、利息、残高を生成し、年次試算は返済額を年間収支から差し引き、年末負債と純資産を表示します。固定金利は全期間へ同じ金利を適用し、金利スケジュールがある場合は指定年月以降の残期間で返済額を再計算します。
+金融資産と負債は分けて扱います。`summarizeRecurringItemsByYear` は期間付き収支を年次の追加収入・追加支出へ集計します。`createMonthlyRepaymentSchedule` は住宅ローンの月次返済額、元金、利息、残高を生成し、年次試算は返済額を年間収支から差し引き、年末負債と純資産を表示します。固定金利は全期間へ同じ金利を適用し、金利スケジュールがある場合は指定年月以降の残期間で返済額を再計算します。
 
 ## セキュリティ基準線
 
@@ -181,6 +193,12 @@ Phase 0では匿名MVPとして扱える範囲に絞り、実名、住所、口�
 画面では住宅ローンを1本入力できます。借入額、借入年月、返済期間、返済方式、当初金利、金利変更月、変更後金利をScenarioの `plan.liabilities` に保存します。借入額が0の場合は負債なしとして扱います。
 
 月次返済予定表は `createMonthlyRepaymentSchedule` の結果をそのまま表示します。年次キャッシュフローではローン返済、年末負債、純資産を別列にし、金融資産だけの推移と負債控除後の見方を分離します。
+
+## Phase 2の期間付き収支
+
+画面では期間付き収入・支出を複数行入力できます。各行は種別、名称、開始年、終了年、年額、成長率を持ち、Scenarioの `plan.recurringItems` に保存します。既存の `annualIncome` / `annualExpenses` はベース収支として引き続き保存し、期間付き収支は対象年だけ追加されます。
+
+年次キャッシュフローの収入列と生活支出列は、ベース収支と期間付き収支を合算した値です。比較シナリオ、JSON退避/復元、暗号化退避/復元、全削除、シナリオ複製でも同じ保存契約を使います。
 
 ## Phase 3の出力とバックアップ
 

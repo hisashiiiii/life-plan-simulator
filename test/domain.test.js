@@ -12,6 +12,7 @@ import {
   duplicateScenario,
   getActiveScenario,
   normalizePlan,
+  summarizeRecurringItemsByYear,
   normalizeSaveData,
   renameScenario,
   summarizeLiabilitiesByYear,
@@ -263,4 +264,58 @@ test("年次負債サマリーは途中開始と完済後の残高を扱う", ()
   assert.equal(rows[1].closingDebt, 0);
   assert.equal(rows[2].liabilityPayment, 0);
   assert.equal(rows[2].closingDebt, 0);
+});
+
+test("期間付き収入と支出を既存の年収・生活支出へ合算する", () => {
+  const result = simulatePlan({
+    initialAssets: 0,
+    annualIncome: 100,
+    annualExpenses: 50,
+    years: 4,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    recurringItems: [
+      { id: "job", type: "income", name: "副業", startYear: CURRENT_YEAR + 1, endYear: CURRENT_YEAR + 2, annualAmount: 20, growthRate: 10 },
+      { id: "school", type: "expense", name: "教育費", startYear: CURRENT_YEAR + 2, endYear: CURRENT_YEAR + 3, annualAmount: 30, growthRate: 0 }
+    ],
+    events: []
+  });
+
+  assert.equal(result.rows[0].income, 100);
+  assert.equal(result.rows[1].income, 120);
+  assert.equal(result.rows[2].income, 122);
+  assert.equal(result.rows[2].expenses, 80);
+  assert.equal(result.rows[3].recurringIncome, 0);
+  assert.equal(result.rows[3].expenses, 80);
+});
+
+test("期間付き収支は境界値、重複ID、ゼロ、負値、極端値を正規化する", () => {
+  const plan = normalizePlan({
+    recurringItems: [
+      { id: "dup", type: "income", name: "A", startYear: CURRENT_YEAR, endYear: CURRENT_YEAR + 1, annualAmount: 0, growthRate: 0 },
+      { id: "dup", type: "expense", name: "B", startYear: CURRENT_YEAR + 3, endYear: CURRENT_YEAR + 2, annualAmount: -10, growthRate: -100 },
+      { id: "huge", type: "income", name: "C", startYear: "1e308", endYear: "1e308", annualAmount: "1e308", growthRate: "1e308" }
+    ]
+  });
+
+  assert.deepEqual(plan.recurringItems.map((item) => item.id), ["dup", "dup-2", "huge"]);
+  assert.equal(plan.recurringItems[0].annualAmount, 0);
+  assert.equal(plan.recurringItems[1].type, "expense");
+  assert.equal(plan.recurringItems[1].annualAmount, 0);
+  assert.equal(plan.recurringItems[1].growthRate, PLAN_LIMITS.rateMin);
+  assert.equal(plan.recurringItems[1].endYear, plan.recurringItems[1].startYear);
+  assert.equal(plan.recurringItems[2].annualAmount, PLAN_LIMITS.moneyMax);
+  assert.equal(plan.recurringItems[2].growthRate, PLAN_LIMITS.rateMax);
+});
+
+test("期間外の期間付き収支は年次キャッシュフローへ反映しない", () => {
+  const rows = summarizeRecurringItemsByYear([
+    { type: "income", startYear: CURRENT_YEAR - 10, endYear: CURRENT_YEAR - 1, annualAmount: 100, growthRate: 0 },
+    { type: "expense", startYear: CURRENT_YEAR + 10, endYear: CURRENT_YEAR + 12, annualAmount: 100, growthRate: 0 }
+  ], 5);
+
+  assert.equal(rows.every((row) => row.income === 0), true);
+  assert.equal(rows.every((row) => row.expenses === 0), true);
+  assert.equal(rows.every((row) => row.items.length === 0), true);
 });

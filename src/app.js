@@ -26,6 +26,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const form = document.querySelector("#plan-form");
 const eventList = document.querySelector("#event-list");
 const eventTemplate = document.querySelector("#event-template");
+const recurringList = document.querySelector("#recurring-list");
+const recurringTemplate = document.querySelector("#recurring-template");
 const scenarioNameInput = document.querySelector("#scenario-name");
 const scenarioList = document.querySelector("#scenario-list");
 const importJsonInput = document.querySelector("#import-json-input");
@@ -89,6 +91,8 @@ function syncForm() {
   form.elements.namedItem("mortgageRateChangeYearMonth").value = rateChange?.fromYearMonth ?? "";
   form.elements.namedItem("mortgageRateChangeAnnualRate").value = rateChange?.annualRate ?? "";
   eventList.replaceChildren();
+  recurringList.replaceChildren();
+  state.recurringItems.forEach(addRecurringRow);
   state.events.forEach(addEventRow);
 }
 
@@ -103,6 +107,13 @@ function addEventRow(event = { id: crypto.randomUUID(), year: CURRENT_YEAR + 1, 
   row.dataset.id = event.id;
   row.querySelectorAll("[data-field]").forEach((input) => { input.value = event[input.dataset.field]; });
   eventList.append(row);
+}
+
+function addRecurringRow(item = { id: crypto.randomUUID(), type: "income", name: "期間収入", startYear: CURRENT_YEAR, endYear: CURRENT_YEAR + 4, annualAmount: 120, growthRate: 0 }) {
+  const row = recurringTemplate.content.firstElementChild.cloneNode(true);
+  row.dataset.id = item.id;
+  row.querySelectorAll("[data-field]").forEach((input) => { input.value = item[input.dataset.field]; });
+  recurringList.append(row);
 }
 
 function readForm() {
@@ -128,6 +139,15 @@ function readForm() {
   return normalizePlan({
     ...Object.fromEntries(data.entries()),
     liabilities,
+    recurringItems: [...recurringList.querySelectorAll(".recurring-row")].map((row) => ({
+      id: row.dataset.id,
+      type: row.querySelector('[data-field="type"]').value,
+      name: row.querySelector('[data-field="name"]').value,
+      startYear: row.querySelector('[data-field="startYear"]').value,
+      endYear: row.querySelector('[data-field="endYear"]').value,
+      annualAmount: row.querySelector('[data-field="annualAmount"]').value,
+      growthRate: row.querySelector('[data-field="growthRate"]').value
+    })),
     events: [...eventList.querySelectorAll(".event-row")].map((row) => ({
       id: row.dataset.id,
       year: row.querySelector('[data-field="year"]').value,
@@ -336,9 +356,22 @@ async function persistAndRender() {
 form.addEventListener("input", () => {
   persistAndRender();
 });
+form.addEventListener("change", () => {
+  persistAndRender();
+});
 document.querySelector("#add-event-button").addEventListener("click", async () => {
   addEventRow();
   await persistAndRender();
+});
+document.querySelector("#add-recurring-button").addEventListener("click", async () => {
+  addRecurringRow();
+  await persistAndRender();
+});
+recurringList.addEventListener("click", async (event) => {
+  if (event.target.matches('[data-action="remove"]')) {
+    event.target.closest(".recurring-row").remove();
+    await persistAndRender();
+  }
 });
 eventList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {

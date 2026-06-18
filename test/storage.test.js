@@ -179,7 +179,7 @@ test("暗号化JSONバックアップは誤パスフレーズと改ざんを拒�
   const encrypted = await exportEncryptedSaveData(createSaveData(), "passphrase");
   const wrong = await importEncryptedSaveData(encrypted, "wrong-passphrase");
   const tamperedPayload = JSON.parse(encrypted);
-  tamperedPayload.data = tamperedPayload.data.replace(/[A-Za-z0-9]/, "A");
+  tamperedPayload.data = `${tamperedPayload.data.slice(0, -1)}${tamperedPayload.data.at(-1) === "A" ? "B" : "A"}`;
   const tampered = await importEncryptedSaveData(JSON.stringify(tamperedPayload), "passphrase");
 
   assert.equal(wrong.status, "importFailed");
