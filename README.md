@@ -34,6 +34,7 @@ npm run check
 
 - [アーキテクチャ・処理フロー・データモデル](docs/ARCHITECTURE.md)
 - [MVPの制約と改善案](docs/IMPROVEMENTS.md)
+- [個人ローカル利用ガイド](docs/LOCAL_USAGE.md)
 
 ## 注意事項
 
