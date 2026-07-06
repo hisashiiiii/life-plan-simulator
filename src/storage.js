@@ -76,9 +76,24 @@ export function importSaveData(text) {
   }
 }
 
+function isFiniteNumericLiteral(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") {
+      return false;
+    }
+    return Number.isFinite(Number(trimmed));
+  }
+  return false;
+}
+
 export function escapeCsvCell(value) {
   const text = String(value ?? "");
-  const safeText = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const isDangerous = !isFiniteNumericLiteral(value) && /^[=+\-@\t\r]/.test(text);
+  const safeText = isDangerous ? `'${text}` : text;
   return `"${safeText.replaceAll('"', '""')}"`;
 }
 

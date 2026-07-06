@@ -156,12 +156,23 @@ test("IndexedDBアダプターはindexedDBがない環境では無効化でき�
 test("CSVエクスポートは表計算ソフトの数式注入をエスケープする", () => {
   assert.equal(escapeCsvCell("=1+1"), "\"'=1+1\"");
   assert.equal(escapeCsvCell("+SUM(A1:A2)"), "\"'+SUM(A1:A2)\"");
-  assert.equal(escapeCsvCell("-10"), "\"'-10\"");
+  assert.equal(escapeCsvCell("-cmd"), "\"'-cmd\"");
   assert.equal(escapeCsvCell("@cmd"), "\"'@cmd\"");
   assert.equal(escapeCsvCell("normal"), "\"normal\"");
 
   const csv = exportCashflowCsv([{ year: "=2026", income: 1, expenses: 2, eventAmount: 3, liabilityPayment: 4, investmentGain: 5, netCashflow: 6, closingAssets: 7, closingDebt: 8, netWorth: 9 }]);
   assert.match(csv, /"'=2026"/);
+});
+
+test("CSVエクスポートは負の数値セルをテキスト化せず数値として出力する", () => {
+  assert.equal(escapeCsvCell(-150), "\"-150\"");
+  assert.equal(escapeCsvCell(720), "\"720\"");
+  assert.equal(escapeCsvCell("-150"), "\"-150\"");
+  assert.equal(escapeCsvCell("720"), "\"720\"");
+
+  const csv = exportCashflowCsv([{ year: 2026, income: 500, expenses: 300, eventAmount: -150, liabilityPayment: 0, investmentGain: -20, netCashflow: -150, closingAssets: 1000, closingDebt: 0, netWorth: 1000 }]);
+  assert.match(csv, /"-150"/);
+  assert.doesNotMatch(csv, /"'-150"/);
 });
 
 test("暗号化JSONバックアップは正しいパスフレーズで復元できる", async () => {
