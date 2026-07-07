@@ -210,7 +210,14 @@ function renderChart(baseRows, altRows) {
       return label;
     });
 
-  const svg = createSvgElement("svg", { viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
+  const firstYear = baseRows[0]?.year ?? CURRENT_YEAR;
+  const lastYear = baseRows[baseRows.length - 1]?.year ?? firstYear;
+  const baseFinal = baseRows[baseRows.length - 1]?.closingAssets ?? 0;
+  const altFinal = altRows[altRows.length - 1]?.closingAssets ?? 0;
+  const chartLabel = `${firstYear}年から${lastYear}年までの年末金融資産の推移。` +
+    `基本プランの最終資産は${formatMoney(baseFinal)}、改善プランは${formatMoney(altFinal)}。` +
+    `期間中の資産は${formatMoney(Math.min(...values))}から${formatMoney(Math.max(...values))}の範囲で推移します。`;
+  const svg = createSvgElement("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": chartLabel });
   svg.append(
     createSvgElement("line", { class: "grid-line", x1: pad, y1: zeroY, x2: width - pad, y2: zeroY }),
     createSvgElement("polyline", { class: "chart-line alt-line", points: points(altRows) }),
@@ -334,13 +341,23 @@ function downloadTextFile(filename, text, type) {
   URL.revokeObjectURL(url);
 }
 
+// Saves are serialized behind a single chain promise, and each save is tagged with a
+// monotonically increasing token. Even if two saves are somehow in flight, a result is
+// only committed to `stored.data` when it is still the most recent request, so a
+// slower/older save can never clobber a newer one that already landed.
+let saveChain = Promise.resolve();
+let saveToken = 0;
+
 async function persistData(data) {
-  const result = await storageAdapter.save(data);
+  const token = ++saveToken;
+  const run = saveChain.then(() => storageAdapter.save(data));
+  saveChain = run.catch(() => {});
+  const result = await run;
   if (!result.saved) {
     setSaveState(result.message);
     return false;
   }
-  stored.data = result.data;
+  if (token === saveToken) stored.data = result.data;
   return true;
 }
 
@@ -353,33 +370,65 @@ async function persistAndRender() {
   render();
 }
 
+// Small trailing-edge debounce helper. `cancel()` drops any pending call without
+// running it (used by change/button handlers so an immediate persist+render isn't
+// followed by a stale, redundant call from a delayed input handler).
+function debounce(fn, wait) {
+  let timer = null;
+  const debounced = (...args) => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      fn(...args);
+    }, wait);
+  };
+  debounced.cancel = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  return debounced;
+}
+
+const debouncedPersistAndRender = debounce(() => { persistAndRender(); }, 200);
+
+// Cancels any pending debounced input call, then runs persistAndRender immediately.
+// Used by change events and explicit button actions so state stays consistent
+// (no double-render race with a still-pending debounced input call).
+async function flushAndPersistAndRender() {
+  debouncedPersistAndRender.cancel();
+  await persistAndRender();
+}
+
 form.addEventListener("input", () => {
-  persistAndRender();
+  debouncedPersistAndRender();
 });
 form.addEventListener("change", () => {
-  persistAndRender();
+  // change fires on blur/commit; cancel any pending debounced input call and persist
+  // immediately so the latest form state is saved and rendered exactly once.
+  flushAndPersistAndRender();
 });
 document.querySelector("#add-event-button").addEventListener("click", async () => {
   addEventRow();
-  await persistAndRender();
+  await flushAndPersistAndRender();
 });
 document.querySelector("#add-recurring-button").addEventListener("click", async () => {
   addRecurringRow();
-  await persistAndRender();
+  await flushAndPersistAndRender();
 });
 recurringList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {
     event.target.closest(".recurring-row").remove();
-    await persistAndRender();
+    await flushAndPersistAndRender();
   }
 });
 eventList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {
     event.target.closest(".event-row").remove();
-    await persistAndRender();
+    await flushAndPersistAndRender();
   }
 });
 scenarioNameInput.addEventListener("input", async () => {
+  debouncedPersistAndRender.cancel();
   const nextData = renameScenario(stored.data, stored.data.activeScenarioId, scenarioNameInput.value);
   if (await persistData(nextData)) {
     syncScenarioControls();
@@ -390,12 +439,14 @@ scenarioNameInput.addEventListener("input", async () => {
 scenarioList.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-scenario-id]");
   if (!button) return;
+  debouncedPersistAndRender.cancel();
   stored.data = createSaveData({ ...stored.data, activeScenarioId: button.dataset.scenarioId });
   await persistData(stored.data);
   syncForm();
   render();
 });
 document.querySelector("#duplicate-scenario-button").addEventListener("click", async () => {
+  debouncedPersistAndRender.cancel();
   const nextData = duplicateScenario(stored.data, stored.data.activeScenarioId);
   if (nextData.activeScenarioId === stored.data.activeScenarioId && nextData.scenarios.length === stored.data.scenarios.length) {
     setSaveState("シナリオ数の上限です");
@@ -408,6 +459,7 @@ document.querySelector("#duplicate-scenario-button").addEventListener("click", a
   }
 });
 document.querySelector("#delete-scenario-button").addEventListener("click", async () => {
+  debouncedPersistAndRender.cancel();
   const nextData = deleteScenario(stored.data, stored.data.activeScenarioId);
   if (await persistData(nextData)) {
     syncForm();
@@ -416,6 +468,7 @@ document.querySelector("#delete-scenario-button").addEventListener("click", asyn
   }
 });
 document.querySelector("#reset-button").addEventListener("click", async () => {
+  debouncedPersistAndRender.cancel();
   const scenario = activeScenario();
   stored.data = updateScenarioPlan(stored.data, scenario.id, normalizePlan(DEFAULT_PLAN));
   await persistData(stored.data);
@@ -423,6 +476,7 @@ document.querySelector("#reset-button").addEventListener("click", async () => {
   render();
 });
 document.querySelector("#delete-data-button").addEventListener("click", async () => {
+  debouncedPersistAndRender.cancel();
   stored = await storageAdapter.delete();
   deleteStoredData(localStorage);
   stored.data = defaultData();
@@ -441,6 +495,7 @@ document.querySelector("#import-json-button").addEventListener("click", () => {
 importJsonInput.addEventListener("change", async () => {
   const file = importJsonInput.files?.[0];
   if (!file) return;
+  debouncedPersistAndRender.cancel();
   const imported = importSaveData(await file.text());
   importJsonInput.value = "";
   if (imported.status !== "imported") {
@@ -473,6 +528,7 @@ document.querySelector("#import-encrypted-button").addEventListener("click", () 
 importEncryptedInput.addEventListener("change", async () => {
   const file = importEncryptedInput.files?.[0];
   if (!file) return;
+  debouncedPersistAndRender.cancel();
   const passphrase = prompt("暗号化バックアップのパスフレーズを入力してください");
   importEncryptedInput.value = "";
   if (!passphrase) {

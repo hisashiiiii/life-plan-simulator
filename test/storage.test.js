@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DEFAULT_PLAN, SCHEMA_VERSION, createSaveData } from "../src/domain.js";
 import {
+  IDB_MAX_BYTES,
   LEGACY_STORAGE_KEY,
   STORAGE_KEY,
   STORAGE_MAX_BYTES,
@@ -33,6 +34,93 @@ function createMemoryStorage(entries = {}) {
       data.set(key, value);
     }
   };
+}
+
+function createRequest() {
+  const request = new EventTarget();
+  request.result = undefined;
+  return request;
+}
+
+function succeed(request, value) {
+  request.result = value;
+  queueMicrotask(() => request.dispatchEvent(new Event("success")));
+  return request;
+}
+
+function createFakeIndexedDb() {
+  const store = new Map();
+
+  function createObjectStore() {
+    return {
+      get: (key) => succeed(createRequest(), store.get(key)),
+      put: (value, key) => { store.set(key, value); return succeed(createRequest(), key); },
+      delete: (key) => { store.delete(key); return succeed(createRequest(), undefined); }
+    };
+  }
+
+  function createTransaction() {
+    const transaction = new EventTarget();
+    transaction.objectStore = () => createObjectStore();
+    // Use a macrotask so "complete" always fires after the request's
+    // microtask-queued "success" event and after withStore attaches its
+    // listener, matching real IndexedDB transaction auto-commit timing.
+    setTimeout(() => transaction.dispatchEvent(new Event("complete")), 0);
+    return transaction;
+  }
+
+  return {
+    open() {
+      const request = createRequest();
+      request.result = { createObjectStore: () => {}, transaction: () => createTransaction() };
+      queueMicrotask(() => {
+        request.dispatchEvent(new Event("upgradeneeded"));
+        request.dispatchEvent(new Event("success"));
+      });
+      return request;
+    }
+  };
+}
+
+function createLargeSaveData(scenarioCount = 12) {
+  const makeScenario = (index) => ({
+    id: `scenario-${index}`,
+    name: `シナリオ${index}`,
+    plan: {
+      initialAssets: 750,
+      annualIncome: 720,
+      annualExpenses: 540,
+      years: 50,
+      events: Array.from({ length: 30 }, (_, j) => ({
+        id: `event-${index}-${j}`,
+        year: 2027 + (j % 40),
+        name: `イベント説明テキスト${j}`.padEnd(30, "い").slice(0, 40),
+        amount: -100 - j
+      })),
+      recurringItems: Array.from({ length: 20 }, (_, j) => ({
+        id: `recurring-${index}-${j}`,
+        type: j % 2 === 0 ? "income" : "expense",
+        name: `継続項目テキスト${j}`.padEnd(30, "う").slice(0, 40),
+        startYear: 2026,
+        endYear: 2060,
+        annualAmount: 100 + j,
+        growthRate: 1
+      })),
+      liabilities: Array.from({ length: 10 }, (_, j) => ({
+        id: `liability-${index}-${j}`,
+        type: "mortgage",
+        name: `負債項目テキスト${j}`.padEnd(30, "え").slice(0, 40),
+        principal: 3000,
+        borrowedYearMonth: "2020-04",
+        termYears: 35,
+        repaymentMethod: "equalPayment",
+        rateType: "fixed",
+        annualRate: 1.2,
+        rateSchedule: []
+      }))
+    }
+  });
+  return createSaveData({ scenarios: Array.from({ length: scenarioCount }, (_, index) => makeScenario(index)) });
 }
 
 test("破損した保存データは削除して初期値へ戻す", () => {
@@ -153,15 +241,54 @@ test("IndexedDBアダプターはindexedDBがない環境では無効化でき�
   assert.equal(createIndexedDbAdapter(null), null);
 });
 
+test("IndexedDBアダプターはlocalStorage上限(100KB)を超えIDB_MAX_BYTES未満のデータを保存・再読込できる", async () => {
+  const largeData = createLargeSaveData();
+  const serializedSize = Buffer.byteLength(JSON.stringify(largeData), "utf8");
+  assert.ok(serializedSize > STORAGE_MAX_BYTES, "テストデータは100KBを超えている必要がある");
+  assert.ok(serializedSize < IDB_MAX_BYTES, "テストデータはIDB_MAX_BYTES未満である必要がある");
+
+  const adapter = createIndexedDbAdapter(createFakeIndexedDb());
+  const saved = await adapter.save(largeData);
+  const loaded = await adapter.load();
+
+  assert.equal(saved.saved, true);
+  assert.equal(saved.status, "saved");
+  assert.equal(loaded.status, "loaded");
+  assert.equal(loaded.data.scenarios.length, largeData.scenarios.length);
+  assert.equal(loaded.data.scenarios[0].plan.events.length, 30);
+});
+
+test("localStorageアダプターは同じ大きさのデータを100KB上限超過として拒否する", async () => {
+  const largeData = createLargeSaveData();
+  const storage = createMemoryStorage();
+  const adapter = createLocalStorageAdapter(storage);
+  const saved = await adapter.save(largeData);
+
+  assert.equal(saved.saved, false);
+  assert.equal(saved.status, "tooLarge");
+  assert.equal(storage.getItem(STORAGE_KEY), null);
+});
+
 test("CSVエクスポートは表計算ソフトの数式注入をエスケープする", () => {
   assert.equal(escapeCsvCell("=1+1"), "\"'=1+1\"");
   assert.equal(escapeCsvCell("+SUM(A1:A2)"), "\"'+SUM(A1:A2)\"");
-  assert.equal(escapeCsvCell("-10"), "\"'-10\"");
+  assert.equal(escapeCsvCell("-cmd"), "\"'-cmd\"");
   assert.equal(escapeCsvCell("@cmd"), "\"'@cmd\"");
   assert.equal(escapeCsvCell("normal"), "\"normal\"");
 
   const csv = exportCashflowCsv([{ year: "=2026", income: 1, expenses: 2, eventAmount: 3, liabilityPayment: 4, investmentGain: 5, netCashflow: 6, closingAssets: 7, closingDebt: 8, netWorth: 9 }]);
   assert.match(csv, /"'=2026"/);
+});
+
+test("CSVエクスポートは負の数値セルをテキスト化せず数値として出力する", () => {
+  assert.equal(escapeCsvCell(-150), "\"-150\"");
+  assert.equal(escapeCsvCell(720), "\"720\"");
+  assert.equal(escapeCsvCell("-150"), "\"-150\"");
+  assert.equal(escapeCsvCell("720"), "\"720\"");
+
+  const csv = exportCashflowCsv([{ year: 2026, income: 500, expenses: 300, eventAmount: -150, liabilityPayment: 0, investmentGain: -20, netCashflow: -150, closingAssets: 1000, closingDebt: 0, netWorth: 1000 }]);
+  assert.match(csv, /"-150"/);
+  assert.doesNotMatch(csv, /"'-150"/);
 });
 
 test("暗号化JSONバックアップは正しいパスフレーズで復元できる", async () => {

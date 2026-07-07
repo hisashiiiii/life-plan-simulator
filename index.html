@@ -2,6 +2,10 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="家族の収支、資産、ライフイベントを年次で試算するライフプランシミュレーター" />
     <title>LifePlan Simulator</title>
@@ -109,7 +113,7 @@
 
         <div class="chart-card">
           <div class="chart-heading"><div><h3>資産推移</h3><p>年末時点の金融資産</p></div><div class="legend"><span class="dot base"></span>基本プラン <span class="dot alt"></span>改善プラン</div></div>
-          <div id="asset-chart" class="asset-chart" role="img" aria-label="基本プランと改善プランの資産推移グラフ"></div>
+          <div id="asset-chart" class="asset-chart"></div>
         </div>
       </section>
 

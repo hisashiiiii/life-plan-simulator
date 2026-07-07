@@ -172,10 +172,9 @@ function paymentForBalance(balance, monthlyRate, monthsRemaining) {
 }
 
 function rateAtMonth(liability, currentMonthIndex) {
-  const schedule = liability.rateSchedule
-    .filter((item) => monthIndex(item.fromYearMonth) <= currentMonthIndex)
-    .sort((a, b) => monthIndex(a.fromYearMonth) - monthIndex(b.fromYearMonth));
-  return (schedule.at(-1)?.annualRate ?? liability.annualRate) / 100 / 12;
+  const applicable = liability.rateSchedule
+    .findLast((item) => monthIndex(item.fromYearMonth) <= currentMonthIndex);
+  return (applicable?.annualRate ?? liability.annualRate) / 100 / 12;
 }
 
 export function normalizeRateSchedule(input = []) {
@@ -248,13 +247,24 @@ export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_
 
   for (const liability of liabilities) {
     const schedule = createMonthlyRepaymentSchedule(liability);
+    // Single pass over the schedule: fold each monthly row into its year bucket
+    // and remember the last balance seen per year (rows are chronological).
+    const balanceByYear = new Map();
+    for (const item of schedule) {
+      const bucket = rows[item.year - CURRENT_YEAR];
+      if (!bucket) continue;
+      bucket.liabilityPayment += item.payment;
+      bucket.liabilityPrincipal += item.principal;
+      bucket.liabilityInterest += item.interest;
+      balanceByYear.set(item.year, item.balance);
+    }
+
+    // Walk years in order, carrying forward the last-known balance. Years before
+    // the schedule's first row keep the full principal; years after payoff keep 0.
+    let lastBalance;
     for (const row of rows) {
-      const months = schedule.filter((item) => item.year === row.year);
-      row.liabilityPayment += months.reduce((sum, item) => sum + item.payment, 0);
-      row.liabilityPrincipal += months.reduce((sum, item) => sum + item.principal, 0);
-      row.liabilityInterest += months.reduce((sum, item) => sum + item.interest, 0);
-      const last = schedule.filter((item) => item.year <= row.year).at(-1);
-      row.closingDebt += last?.balance ?? (monthIndex(liability.borrowedYearMonth) > row.year * 12 + 11 ? liability.principal : 0);
+      if (balanceByYear.has(row.year)) lastBalance = balanceByYear.get(row.year);
+      row.closingDebt += lastBalance ?? (monthIndex(liability.borrowedYearMonth) > row.year * 12 + 11 ? liability.principal : 0);
     }
   }
 

@@ -3,6 +3,10 @@ import { DEFAULT_PLAN, createSaveData, normalizePlan, normalizeSaveData, updateS
 export const STORAGE_KEY = "lifeplan-local-v1";
 export const LEGACY_STORAGE_KEY = "lifeplan-mvp-v1";
 export const STORAGE_MAX_BYTES = 100000;
+// IndexedDB has no practical size pressure like localStorage's ~5-10MB quota,
+// so give it a much larger cap to avoid silently rejecting legitimate saves
+// (e.g. many scenarios with events/recurring items/liabilities).
+export const IDB_MAX_BYTES = 5000000;
 export const IDB_DATABASE_NAME = "lifeplan-simulator";
 export const IDB_DATABASE_VERSION = 1;
 export const IDB_STORE_NAME = "save-data";
@@ -52,10 +56,10 @@ function result(status, data = defaultData(), details = {}) {
   return { status, message: statusMessages[status] || statusMessages.empty, data, ...details };
 }
 
-function serializeData(data) {
+function serializeData(data, maxBytes = STORAGE_MAX_BYTES) {
   const normalized = normalizeSaveData(data);
   const serialized = JSON.stringify(normalized);
-  if (byteLength(serialized) > STORAGE_MAX_BYTES) {
+  if (byteLength(serialized) > maxBytes) {
     const error = new Error("Stored data exceeds size limit");
     error.code = "tooLarge";
     throw error;
@@ -76,9 +80,24 @@ export function importSaveData(text) {
   }
 }
 
+function isFiniteNumericLiteral(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value);
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") {
+      return false;
+    }
+    return Number.isFinite(Number(trimmed));
+  }
+  return false;
+}
+
 export function escapeCsvCell(value) {
   const text = String(value ?? "");
-  const safeText = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const isDangerous = !isFiniteNumericLiteral(value) && /^[=+\-@\t\r]/.test(text);
+  const safeText = isDangerous ? `'${text}` : text;
   return `"${safeText.replaceAll('"', '""')}"`;
 }
 
@@ -167,8 +186,8 @@ function removeNewData(storage) {
   storage.removeItem(STORAGE_KEY);
 }
 
-function loadSerializedData(saved, removeData) {
-  if (byteLength(saved) > STORAGE_MAX_BYTES) {
+function loadSerializedData(saved, removeData, maxBytes = STORAGE_MAX_BYTES) {
+  if (byteLength(saved) > maxBytes) {
     removeData();
     return result("tooLarge");
   }
@@ -301,14 +320,14 @@ export function createIndexedDbAdapter(indexedDB, options = {}) {
         if (!saved) return result("empty");
         return loadSerializedData(saved, () => {
           withStore("readwrite", (store) => requestToPromise(store.delete(key))).catch(() => {});
-        });
+        }, IDB_MAX_BYTES);
       } catch (error) {
         return result("saveFailed", defaultData(), { error });
       }
     },
     async save(data) {
       try {
-        const { normalized, serialized } = serializeData(data);
+        const { normalized, serialized } = serializeData(data, IDB_MAX_BYTES);
         await withStore("readwrite", (store) => requestToPromise(store.put(serialized, key)));
         return { saved: true, status: "saved", message: statusMessages.saved, data: normalized };
       } catch (error) {

@@ -266,6 +266,58 @@ test("年次負債サマリーは途中開始と完済後の残高を扱う", ()
   assert.equal(rows[2].closingDebt, 0);
 });
 
+test("複数負債・金利変更を含む年次集計は月次スケジュールと一致する", () => {
+  const liabilities = [
+    {
+      principal: 3600,
+      borrowedYearMonth: "2026-01",
+      termYears: 3,
+      annualRate: 1,
+      rateSchedule: [{ fromYearMonth: "2027-07", annualRate: 4 }]
+    },
+    {
+      principal: 1200,
+      borrowedYearMonth: "2027-01",
+      termYears: 1,
+      annualRate: 0
+    }
+  ];
+  const rows = summarizeLiabilitiesByYear(liabilities, 4);
+
+  // 参照実装: 各負債の月次スケジュールを直接集計して比較する
+  const round = (value) => Math.round(value * 10) / 10;
+  const monthIndexOf = (yearMonth) => {
+    const [y, m] = yearMonth.split("-").map(Number);
+    return y * 12 + m - 1;
+  };
+  const expected = Array.from({ length: 4 }, (_, index) => ({
+    year: 2026 + index,
+    liabilityPayment: 0,
+    liabilityPrincipal: 0,
+    liabilityInterest: 0,
+    closingDebt: 0
+  }));
+  for (const liability of liabilities) {
+    const schedule = createMonthlyRepaymentSchedule(liability);
+    for (const row of expected) {
+      const months = schedule.filter((item) => item.year === row.year);
+      row.liabilityPayment += months.reduce((sum, item) => sum + item.payment, 0);
+      row.liabilityPrincipal += months.reduce((sum, item) => sum + item.principal, 0);
+      row.liabilityInterest += months.reduce((sum, item) => sum + item.interest, 0);
+      const last = schedule.filter((item) => item.year <= row.year).at(-1);
+      row.closingDebt += last?.balance
+        ?? (monthIndexOf(liability.borrowedYearMonth) > row.year * 12 + 11 ? liability.principal : 0);
+    }
+  }
+
+  for (let index = 0; index < rows.length; index += 1) {
+    assert.equal(rows[index].liabilityPayment, round(expected[index].liabilityPayment));
+    assert.equal(rows[index].liabilityPrincipal, round(expected[index].liabilityPrincipal));
+    assert.equal(rows[index].liabilityInterest, round(expected[index].liabilityInterest));
+    assert.equal(rows[index].closingDebt, round(expected[index].closingDebt));
+  }
+});
+
 test("期間付き収入と支出を既存の年収・生活支出へ合算する", () => {
   const result = simulatePlan({
     initialAssets: 0,
