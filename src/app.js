@@ -210,7 +210,14 @@ function renderChart(baseRows, altRows) {
       return label;
     });
 
-  const svg = createSvgElement("svg", { viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" });
+  const firstYear = baseRows[0]?.year ?? CURRENT_YEAR;
+  const lastYear = baseRows[baseRows.length - 1]?.year ?? firstYear;
+  const baseFinal = baseRows[baseRows.length - 1]?.closingAssets ?? 0;
+  const altFinal = altRows[altRows.length - 1]?.closingAssets ?? 0;
+  const chartLabel = `${firstYear}年から${lastYear}年までの年末金融資産の推移。` +
+    `基本プランの最終資産は${formatMoney(baseFinal)}、改善プランは${formatMoney(altFinal)}。` +
+    `期間中の資産は${formatMoney(Math.min(...values))}から${formatMoney(Math.max(...values))}の範囲で推移します。`;
+  const svg = createSvgElement("svg", { viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": chartLabel });
   svg.append(
     createSvgElement("line", { class: "grid-line", x1: pad, y1: zeroY, x2: width - pad, y2: zeroY }),
     createSvgElement("polyline", { class: "chart-line alt-line", points: points(altRows) }),
