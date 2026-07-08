@@ -170,7 +170,7 @@ flowchart TD
   Close --> Next[翌年の期首資産]
 ```
 
-金融資産と負債は分けて扱います。`summarizeRecurringItemsByYear` は期間付き収支を年次の追加収入・追加支出へ集計します。`createMonthlyRepaymentSchedule` は住宅ローンの月次返済額、元金、利息、残高を生成し、年次試算は返済額を年間収支から差し引き、年末負債と純資産を表示します。固定金利は全期間へ同じ金利を適用し、金利スケジュールがある場合は指定年月以降の残期間で返済額を再計算します。
+金融資産と負債は分けて扱います。試算の基準年（初年度）は既定でランタイムの現在年（`new Date().getFullYear()`）を使い、`simulatePlan` / `summarizeLiabilitiesByYear` / `summarizeRecurringItemsByYear` / `normalizePlan` の末尾に付いた任意の `baseYear` 引数で上書きできます（テストは決定性のため明示的に指定します）。年の経過でイベントや期間付き収支・ローン日付が黙って破棄されないよう、正規化のフィルタは現在年に依存しない絶対的な妥当年の範囲（`1900`〜`2200`）で保持し、試算期間外は描画時にのみ除外します。`summarizeRecurringItemsByYear` は期間付き収支を年次の追加収入・追加支出へ集計します。`createMonthlyRepaymentSchedule` は住宅ローンの月次返済額、元金、利息、残高を生成し、年次試算は返済額を年間収支から差し引き、年末負債と純資産を表示します。固定金利は全期間へ同じ金利を適用し、金利スケジュールがある場合は指定年月以降の残期間で返済額を再計算します。
 
 ## セキュリティ基準線
 

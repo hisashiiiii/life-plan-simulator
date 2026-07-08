@@ -1,4 +1,9 @@
-export const CURRENT_YEAR = 2026;
+export const CURRENT_YEAR = new Date().getFullYear();
+export const getCurrentYear = () => new Date().getFullYear();
+// 保持してよい年の絶対的な広い範囲。現在年に依存しないため、実時間が進んでも
+// イベントや期間付き収支・ローン日付が黙って破棄されない。
+export const MIN_PLAUSIBLE_YEAR = 1900;
+export const MAX_PLAUSIBLE_YEAR = 2200;
 export const APP_VERSION = "0.1.0";
 export const SCHEMA_VERSION = 1;
 export const CURRENCY_UNIT = "JPY_10000";
@@ -81,7 +86,7 @@ const uniqueId = (id, seen, prefix) => {
   return candidate;
 };
 
-export function normalizePlan(input = {}) {
+export function normalizePlan(input = {}, baseYear = CURRENT_YEAR) {
   const eventIds = new Set();
   const liabilityIds = new Set();
   const recurringItemIds = new Set();
@@ -98,22 +103,24 @@ export function normalizePlan(input = {}) {
       .map((liability, index) => normalizeLiability(liability, `liability-${index}`, liabilityIds)) : [],
     recurringItems: Array.isArray(input.recurringItems) ? input.recurringItems
       .slice(0, PLAN_LIMITS.recurringItemMaxCount)
-      .map((item, index) => normalizeRecurringItem(item, `recurring-${index}`, recurringItemIds)) : [],
+      .map((item, index) => normalizeRecurringItem(item, `recurring-${index}`, recurringItemIds, baseYear)) : [],
     events: Array.isArray(input.events) ? input.events
       .slice(0, PLAN_LIMITS.eventMaxCount)
       .map((event, index) => ({
         id: uniqueId(event.id || `event-${index}`, eventIds, "event"),
-        year: Math.round(number(event.year, CURRENT_YEAR)),
+        year: Math.round(number(event.year, baseYear)),
         name: normalizeText(event.name, "名称未設定", PLAN_LIMITS.eventNameMaxLength),
         amount: clampNumber(event.amount, PLAN_LIMITS.eventAmountMin, PLAN_LIMITS.eventAmountMax)
       }))
-      .filter((event) => event.year >= CURRENT_YEAR && event.year < CURRENT_YEAR + 50) : []
+      // 現在年に依存しない絶対的な妥当年の範囲で保持する。試算期間外のイベントは
+      // simulatePlan が対象年のみを描画するので、ここでは破棄しない。
+      .filter((event) => Number.isFinite(event.year) && event.year >= MIN_PLAUSIBLE_YEAR && event.year <= MAX_PLAUSIBLE_YEAR) : []
   };
 }
 
-export function normalizeRecurringItem(input = {}, fallbackId = "recurring-0", seen = new Set()) {
-  const startYear = clamp(Math.round(number(input.startYear, CURRENT_YEAR)), CURRENT_YEAR - 50, CURRENT_YEAR + 100);
-  const endYear = clamp(Math.round(number(input.endYear, startYear)), CURRENT_YEAR - 50, CURRENT_YEAR + 100);
+export function normalizeRecurringItem(input = {}, fallbackId = "recurring-0", seen = new Set(), baseYear = CURRENT_YEAR) {
+  const startYear = clamp(Math.round(number(input.startYear, baseYear)), MIN_PLAUSIBLE_YEAR, MAX_PLAUSIBLE_YEAR);
+  const endYear = clamp(Math.round(number(input.endYear, startYear)), MIN_PLAUSIBLE_YEAR, MAX_PLAUSIBLE_YEAR);
   return {
     id: uniqueId(input.id || fallbackId, seen, "recurring"),
     type: input.type === "expense" ? "expense" : "income",
@@ -125,13 +132,13 @@ export function normalizeRecurringItem(input = {}, fallbackId = "recurring-0", s
   };
 }
 
-export function summarizeRecurringItemsByYear(rawItems = [], years = DEFAULT_PLAN.years) {
+export function summarizeRecurringItemsByYear(rawItems = [], years = DEFAULT_PLAN.years, baseYear = CURRENT_YEAR) {
   const itemIds = new Set();
   const items = Array.isArray(rawItems)
-    ? rawItems.slice(0, PLAN_LIMITS.recurringItemMaxCount).map((item, index) => normalizeRecurringItem(item, `recurring-${index}`, itemIds))
+    ? rawItems.slice(0, PLAN_LIMITS.recurringItemMaxCount).map((item, index) => normalizeRecurringItem(item, `recurring-${index}`, itemIds, baseYear))
     : [];
   return Array.from({ length: years }, (_, index) => {
-    const year = CURRENT_YEAR + index;
+    const year = baseYear + index;
     const activeItems = items.filter((item) => item.startYear <= year && item.endYear >= year);
     const incomeItems = activeItems.filter((item) => item.type === "income");
     const expenseItems = activeItems.filter((item) => item.type === "expense");
@@ -148,7 +155,7 @@ export function summarizeRecurringItemsByYear(rawItems = [], years = DEFAULT_PLA
 function normalizeYearMonth(value, fallback = `${CURRENT_YEAR}-01`) {
   const match = String(value || fallback).match(/^(\d{4})-(\d{1,2})$/);
   if (!match) return fallback;
-  const year = clamp(Math.round(number(match[1], CURRENT_YEAR)), CURRENT_YEAR - 50, CURRENT_YEAR + 100);
+  const year = clamp(Math.round(number(match[1], CURRENT_YEAR)), MIN_PLAUSIBLE_YEAR, MAX_PLAUSIBLE_YEAR);
   const month = clamp(Math.round(number(match[2], 1)), 1, 12);
   return `${year}-${String(month).padStart(2, "0")}`;
 }
@@ -235,10 +242,10 @@ export function createMonthlyRepaymentSchedule(rawLiability) {
   return rows;
 }
 
-export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_PLAN.years) {
+export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_PLAN.years, baseYear = CURRENT_YEAR) {
   const liabilities = Array.isArray(rawLiabilities) ? rawLiabilities.map((liability) => normalizeLiability(liability)) : [];
   const rows = Array.from({ length: years }, (_, index) => ({
-    year: CURRENT_YEAR + index,
+    year: baseYear + index,
     liabilityPayment: 0,
     liabilityPrincipal: 0,
     liabilityInterest: 0,
@@ -251,7 +258,7 @@ export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_
     // and remember the last balance seen per year (rows are chronological).
     const balanceByYear = new Map();
     for (const item of schedule) {
-      const bucket = rows[item.year - CURRENT_YEAR];
+      const bucket = rows[item.year - baseYear];
       if (!bucket) continue;
       bucket.liabilityPayment += item.payment;
       bucket.liabilityPrincipal += item.principal;
@@ -277,15 +284,15 @@ export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_
   }));
 }
 
-export function simulatePlan(rawPlan) {
-  const plan = normalizePlan(rawPlan);
+export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
+  const plan = normalizePlan(rawPlan, baseYear);
   let assets = plan.initialAssets;
   const rows = [];
-  const liabilityRows = summarizeLiabilitiesByYear(plan.liabilities, plan.years);
-  const recurringRows = summarizeRecurringItemsByYear(plan.recurringItems, plan.years);
+  const liabilityRows = summarizeLiabilitiesByYear(plan.liabilities, plan.years, baseYear);
+  const recurringRows = summarizeRecurringItemsByYear(plan.recurringItems, plan.years, baseYear);
 
   for (let index = 0; index < plan.years; index += 1) {
-    const year = CURRENT_YEAR + index;
+    const year = baseYear + index;
     const recurringRow = recurringRows[index];
     const baseIncome = plan.annualIncome * ((1 + plan.incomeGrowthRate / 100) ** index);
     const baseExpenses = plan.annualExpenses * ((1 + plan.inflationRate / 100) ** index);
@@ -321,7 +328,7 @@ export function simulatePlan(rawPlan) {
   }
 
   const lowest = rows.reduce((min, row) => row.closingAssets < min.closingAssets ? row : min, rows[0]);
-  const simulatedEvents = plan.events.filter((event) => event.year < CURRENT_YEAR + plan.years);
+  const simulatedEvents = plan.events.filter((event) => event.year >= baseYear && event.year < baseYear + plan.years);
   const coveredEvents = simulatedEvents.filter((event) => {
     const row = rows.find((item) => item.year === event.year);
     return row && row.closingAssets >= 0;
@@ -333,7 +340,7 @@ export function simulatePlan(rawPlan) {
     metrics: {
       finalAssets: rows.at(-1)?.closingAssets ?? plan.initialAssets,
       lowestAssets: lowest?.closingAssets ?? plan.initialAssets,
-      lowestYear: lowest?.year ?? CURRENT_YEAR,
+      lowestYear: lowest?.year ?? baseYear,
       firstDeficitYear: rows.find((row) => row.closingAssets < 0)?.year ?? null,
       finalDebt: rows.at(-1)?.closingDebt ?? 0,
       finalNetWorth: rows.at(-1)?.netWorth ?? plan.initialAssets,

@@ -241,7 +241,7 @@ test("年次試算は負債返済をキャッシュフローへ統合し純資�
       annualRate: 0
     }],
     events: []
-  });
+  }, 2026);
 
   assert.equal(result.rows[0].liabilityPayment, 1200);
   assert.equal(result.rows[0].closingDebt, 0);
@@ -257,7 +257,7 @@ test("年次負債サマリーは途中開始と完済後の残高を扱う", ()
     borrowedYearMonth: "2027-01",
     termYears: 1,
     annualRate: 0
-  }], 3);
+  }], 3, 2026);
 
   assert.equal(rows[0].closingDebt, 2400);
   assert.equal(rows[1].liabilityPayment, 2400);
@@ -282,7 +282,7 @@ test("複数負債・金利変更を含む年次集計は月次スケジュー�
       annualRate: 0
     }
   ];
-  const rows = summarizeLiabilitiesByYear(liabilities, 4);
+  const rows = summarizeLiabilitiesByYear(liabilities, 4, 2026);
 
   // 参照実装: 各負債の月次スケジュールを直接集計して比較する
   const round = (value) => Math.round(value * 10) / 10;
@@ -370,4 +370,52 @@ test("期間外の期間付き収支は年次キャッシュフローへ反映�
   assert.equal(rows.every((row) => row.income === 0), true);
   assert.equal(rows.every((row) => row.expenses === 0), true);
   assert.equal(rows.every((row) => row.items.length === 0), true);
+});
+
+test("基準年は実年に依存せずbaseYear引数で決定でき、相対的な形が一致する", () => {
+  const plan = {
+    initialAssets: 100,
+    annualIncome: 200,
+    annualExpenses: 100,
+    years: 5,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 10,
+    events: []
+  };
+  const run2026 = simulatePlan(plan, 2026);
+  const run2030 = simulatePlan(plan, 2030);
+
+  // 先頭行の年はbaseYearに一致する
+  assert.equal(run2026.rows[0].year, 2026);
+  assert.equal(run2030.rows[0].year, 2030);
+
+  // 年を除いた相対的な形（資産推移など）はbaseYearに関わらず同一
+  assert.equal(run2030.rows[0].closingAssets, run2026.rows[0].closingAssets);
+  assert.equal(run2030.metrics.finalAssets, run2026.metrics.finalAssets);
+  assert.deepEqual(
+    run2030.rows.map((row) => row.year - 2030),
+    run2026.rows.map((row) => row.year - 2026)
+  );
+});
+
+test("過去の絶対年イベントは正規化で保持されるが試算件数には含めない", () => {
+  const normalized = normalizePlan({
+    events: [{ id: "past", year: 1990, name: "過去イベント", amount: -100 }]
+  }, 2030);
+  // 現在年より前でも絶対的な妥当年の範囲内なら破棄しない
+  assert.equal(normalized.events.length, 1);
+  assert.equal(normalized.events[0].year, 1990);
+
+  const result = simulatePlan({
+    initialAssets: 100,
+    annualIncome: 100,
+    annualExpenses: 100,
+    years: 5,
+    investmentReturnRate: 0,
+    events: [{ id: "past", year: 1990, name: "過去イベント", amount: -100 }]
+  }, 2030);
+  // 試算ウィンドウ外（過去）のイベントは対応率の母数に含めない
+  assert.equal(result.metrics.simulatedEventCount, 0);
+  assert.equal(result.metrics.eventCoverageRate, 100);
 });
