@@ -111,6 +111,10 @@ erDiagram
     number incomeGrowthRate
     number inflationRate
     number investmentReturnRate
+    number currentAge
+    number retirementAge
+    number pensionStartAge
+    number pensionAnnualAmount
   }
   RECURRING_ITEM {
     string id
@@ -171,6 +175,8 @@ flowchart TD
 ```
 
 金融資産と負債は分けて扱います。試算の基準年（初年度）は既定でランタイムの現在年（`new Date().getFullYear()`）を使い、`simulatePlan` / `summarizeLiabilitiesByYear` / `summarizeRecurringItemsByYear` / `normalizePlan` の末尾に付いた任意の `baseYear` 引数で上書きできます（テストは決定性のため明示的に指定します）。年の経過でイベントや期間付き収支・ローン日付が黙って破棄されないよう、正規化のフィルタは現在年に依存しない絶対的な妥当年の範囲（`1900`〜`2200`）で保持し、試算期間外は描画時にのみ除外します。`summarizeRecurringItemsByYear` は期間付き収支を年次の追加収入・追加支出へ集計します。`createMonthlyRepaymentSchedule` は住宅ローンの月次返済額、元金、利息、残高を生成し、年次試算は返済額を年間収支から差し引き、年末負債と純資産を表示します。固定金利は全期間へ同じ金利を適用し、金利スケジュールがある場合は指定年月以降の残期間で返済額を再計算します。
+
+各年次行には基準年からの経過に応じた年齢 `age = currentAge + index` を持たせ、給与収入は年齢が `retirementAge` に到達した年から停止します（`retirementAge <= currentAge` の場合は全期間で給与なし）。年金収入は年齢が `pensionStartAge` に達した年から `pensionAnnualAmount` を名目固定で加算し、収入成長率も物価上昇率も適用しません（説明容易性を優先した簡略化です。就労外の変動収入は期間付き収支でモデル化します）。年齢・退職・年金の各値を持たない既存の保存データは、読込時の `normalizePlan` で既定値（現在年齢 `40`、退職年齢 `65`、年金開始年齢 `65`、年金額 `180` 万円）が補われるため、試算結果は退職・年金を織り込んだ従来より現実的な値へ変わります。年齢は `0`〜`100`、年金開始年齢は繰上げ・繰下げの受給範囲に合わせ `60`〜`75` に丸めます。
 
 ## セキュリティ基準線
 

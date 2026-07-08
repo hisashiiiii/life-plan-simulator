@@ -16,6 +16,10 @@ export const DEFAULT_PLAN = Object.freeze({
   incomeGrowthRate: 1,
   inflationRate: 1.5,
   investmentReturnRate: 3,
+  currentAge: 40,
+  retirementAge: 65,
+  pensionStartAge: 65,
+  pensionAnnualAmount: 180,
   liabilities: [],
   recurringItems: [],
   events: [
@@ -35,6 +39,10 @@ export const PLAN_LIMITS = Object.freeze({
   rateMin: -20,
   rateMax: 20,
   inflationRateMin: 0,
+  ageMin: 0,
+  ageMax: 100,
+  pensionStartAgeMin: 60,
+  pensionStartAgeMax: 75,
   eventNameMaxLength: 40,
   eventIdMaxLength: 80,
   eventMaxCount: 30,
@@ -102,6 +110,10 @@ export function normalizePlan(input = {}, baseYear = CURRENT_YEAR) {
     incomeGrowthRate: clampNumber(input.incomeGrowthRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.incomeGrowthRate),
     inflationRate: clampNumber(input.inflationRate, PLAN_LIMITS.inflationRateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.inflationRate),
     investmentReturnRate: clampNumber(input.investmentReturnRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.investmentReturnRate),
+    currentAge: clamp(Math.round(number(input.currentAge, DEFAULT_PLAN.currentAge)), PLAN_LIMITS.ageMin, PLAN_LIMITS.ageMax),
+    retirementAge: clamp(Math.round(number(input.retirementAge, DEFAULT_PLAN.retirementAge)), PLAN_LIMITS.ageMin, PLAN_LIMITS.ageMax),
+    pensionStartAge: clamp(Math.round(number(input.pensionStartAge, DEFAULT_PLAN.pensionStartAge)), PLAN_LIMITS.pensionStartAgeMin, PLAN_LIMITS.pensionStartAgeMax),
+    pensionAnnualAmount: clampNumber(input.pensionAnnualAmount, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.pensionAnnualAmount),
     liabilities: Array.isArray(input.liabilities) ? input.liabilities
       .slice(0, PLAN_LIMITS.liabilityMaxCount)
       .map((liability, index) => normalizeLiability(liability, `liability-${index}`, liabilityIds)) : [],
@@ -297,10 +309,14 @@ export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
 
   for (let index = 0; index < plan.years; index += 1) {
     const year = baseYear + index;
+    const age = plan.currentAge + index;
     const recurringRow = recurringRows[index];
-    const baseIncome = plan.annualIncome * ((1 + plan.incomeGrowthRate / 100) ** index);
+    // 給与は退職年齢の到達年から停止し、年金は年金開始年齢から名目固定で加算する。
+    const salary = age < plan.retirementAge ? plan.annualIncome * ((1 + plan.incomeGrowthRate / 100) ** index) : 0;
+    const pensionIncome = age >= plan.pensionStartAge ? plan.pensionAnnualAmount : 0;
+    const baseIncome = salary;
     const baseExpenses = plan.annualExpenses * ((1 + plan.inflationRate / 100) ** index);
-    const income = baseIncome + (recurringRow?.income ?? 0);
+    const income = salary + pensionIncome + (recurringRow?.income ?? 0);
     const expenses = baseExpenses + (recurringRow?.expenses ?? 0);
     const yearEvents = plan.events.filter((event) => event.year === year);
     const eventAmount = yearEvents.reduce((sum, event) => sum + event.amount, 0);
@@ -313,9 +329,11 @@ export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
     assets += netCashflow;
     rows.push({
       year,
+      age,
       income: round(income),
       expenses: round(expenses),
       baseIncome: round(baseIncome),
+      pensionIncome: round(pensionIncome),
       baseExpenses: round(baseExpenses),
       recurringIncome: recurringRow?.income ?? 0,
       recurringExpenses: recurringRow?.expenses ?? 0,

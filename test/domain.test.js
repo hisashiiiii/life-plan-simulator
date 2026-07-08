@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   CURRENT_YEAR,
   DEFAULT_LIABILITY_ANNUAL_RATE,
+  DEFAULT_PLAN,
   MODEL_LIMITS,
   PLAN_LIMITS,
   SCHEMA_VERSION,
@@ -427,6 +428,97 @@ test("資産が赤字の年は運用益をマイナスにせず0にする", () =
   assert.equal(result.rows[1].closingAssets, -190); // -40 + 0 - 150 + 0
   assert.equal(result.rows[2].investmentGain, 0);
   assert.equal(result.rows[2].closingAssets, -340); // -190 + 0 - 150 + 0
+});
+
+test("給与は退職年齢の到達年から停止する", () => {
+  const result = simulatePlan({
+    initialAssets: 0,
+    annualIncome: 600,
+    annualExpenses: 0,
+    years: 5,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    currentAge: 63,
+    retirementAge: 65,
+    pensionStartAge: 75,
+    pensionAnnualAmount: 0,
+    events: []
+  }, 2026);
+
+  assert.deepEqual(result.rows.map((row) => row.age), [63, 64, 65, 66, 67]);
+  assert.equal(result.rows[0].income, 600); // 63歳: 就労中
+  assert.equal(result.rows[1].income, 600); // 64歳: 就労中
+  assert.equal(result.rows[2].income, 0);   // 65歳: 退職で給与停止
+  assert.equal(result.rows[3].income, 0);
+  assert.equal(result.rows[4].income, 0);
+});
+
+test("年金は年金開始年齢から名目固定で加算される", () => {
+  const result = simulatePlan({
+    initialAssets: 0,
+    annualIncome: 600,
+    annualExpenses: 0,
+    years: 6,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    currentAge: 63,
+    retirementAge: 65,
+    pensionStartAge: 68,
+    pensionAnnualAmount: 120,
+    events: []
+  }, 2026);
+
+  assert.equal(result.rows[0].income, 600); // 63歳: 給与
+  assert.equal(result.rows[1].income, 600); // 64歳: 給与
+  assert.equal(result.rows[2].income, 0);   // 65歳: 退職済み・年金前の空白
+  assert.equal(result.rows[3].income, 0);   // 66歳
+  assert.equal(result.rows[4].income, 0);   // 67歳
+  assert.equal(result.rows[5].income, 120); // 68歳: 年金開始
+  assert.equal(result.rows[5].pensionIncome, 120);
+});
+
+test("既に退職済み（退職年齢<=現在年齢）なら給与は一切計上されない", () => {
+  const result = simulatePlan({
+    initialAssets: 0,
+    annualIncome: 600,
+    annualExpenses: 0,
+    years: 5,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    currentAge: 70,
+    retirementAge: 65,
+    pensionStartAge: 70,
+    pensionAnnualAmount: 200,
+    events: []
+  }, 2026);
+
+  assert.deepEqual(result.rows.map((row) => row.age), [70, 71, 72, 73, 74]);
+  // 退職済みなので給与成分は0、70歳から年金のみ
+  assert.equal(result.rows[0].baseIncome, 0);
+  assert.equal(result.rows[0].income, 200);
+  assert.equal(result.rows[4].income, 200);
+});
+
+test("年齢・年金の正規化は範囲外を境界へ丸め、非数値は既定値へ戻す", () => {
+  const plan = normalizePlan({
+    currentAge: 999,
+    retirementAge: "invalid",
+    pensionStartAge: 40,
+    pensionAnnualAmount: "1e308"
+  });
+  assert.equal(plan.currentAge, PLAN_LIMITS.ageMax); // 999 -> 100
+  assert.equal(plan.retirementAge, DEFAULT_PLAN.retirementAge); // 非数値 -> 65
+  assert.equal(plan.pensionStartAge, PLAN_LIMITS.pensionStartAgeMin); // 40 -> 60
+  assert.equal(plan.pensionAnnualAmount, PLAN_LIMITS.moneyMax);
+
+  const roundtrip = normalizePlan(DEFAULT_PLAN);
+  assert.equal(roundtrip.currentAge, 40);
+  assert.equal(roundtrip.retirementAge, 65);
+  assert.equal(roundtrip.pensionStartAge, 65);
+  assert.equal(roundtrip.pensionAnnualAmount, 180);
 });
 
 test("過去の絶対年イベントは正規化で保持されるが試算件数には含めない", () => {

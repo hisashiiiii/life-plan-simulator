@@ -125,6 +125,26 @@ test("重複したイベントIDは再採番される", () => {
   assert.equal(plan.events[1].amount, 20);
 });
 
+test("年齢・退職・年金のフィールドが正規化済みプランへ渡る", () => {
+  const plan = buildPlanFromFormValues({
+    fields: {
+      ...baseFields,
+      currentAge: "50",
+      retirementAge: "63",
+      pensionStartAge: "70",
+      pensionAnnualAmount: "240"
+    },
+    mortgage: { principal: 0 },
+    recurringItems: [],
+    events: []
+  }, 2026);
+
+  assert.equal(plan.currentAge, 50);
+  assert.equal(plan.retirementAge, 63);
+  assert.equal(plan.pensionStartAge, 70);
+  assert.equal(plan.pensionAnnualAmount, 240);
+});
+
 test("baseYearを省略すると既定でCURRENT_YEARが使われる", () => {
   const plan = buildPlanFromFormValues({
     fields: baseFields,
