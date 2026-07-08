@@ -3,12 +3,14 @@ import test from "node:test";
 import {
   CURRENT_YEAR,
   DEFAULT_LIABILITY_ANNUAL_RATE,
+  DEFAULT_PLAN,
   MODEL_LIMITS,
   PLAN_LIMITS,
   SCHEMA_VERSION,
   createImprovedPlan,
   createMonthlyRepaymentSchedule,
   createSaveData,
+  createStressVariants,
   deleteScenario,
   duplicateScenario,
   getActiveScenario,
@@ -19,6 +21,8 @@ import {
   renameScenario,
   summarizeLiabilitiesByYear,
   simulatePlan,
+  toRealRows,
+  toRealValue,
   updateScenarioPlan
 } from "../src/domain.js";
 
@@ -429,6 +433,97 @@ test("資産が赤字の年は運用益をマイナスにせず0にする", () =
   assert.equal(result.rows[2].closingAssets, -340); // -190 + 0 - 150 + 0
 });
 
+test("給与は退職年齢の到達年から停止する", () => {
+  const result = simulatePlan({
+    initialAssets: 0,
+    annualIncome: 600,
+    annualExpenses: 0,
+    years: 5,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    currentAge: 63,
+    retirementAge: 65,
+    pensionStartAge: 75,
+    pensionAnnualAmount: 0,
+    events: []
+  }, 2026);
+
+  assert.deepEqual(result.rows.map((row) => row.age), [63, 64, 65, 66, 67]);
+  assert.equal(result.rows[0].income, 600); // 63歳: 就労中
+  assert.equal(result.rows[1].income, 600); // 64歳: 就労中
+  assert.equal(result.rows[2].income, 0);   // 65歳: 退職で給与停止
+  assert.equal(result.rows[3].income, 0);
+  assert.equal(result.rows[4].income, 0);
+});
+
+test("年金は年金開始年齢から名目固定で加算される", () => {
+  const result = simulatePlan({
+    initialAssets: 0,
+    annualIncome: 600,
+    annualExpenses: 0,
+    years: 6,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    currentAge: 63,
+    retirementAge: 65,
+    pensionStartAge: 68,
+    pensionAnnualAmount: 120,
+    events: []
+  }, 2026);
+
+  assert.equal(result.rows[0].income, 600); // 63歳: 給与
+  assert.equal(result.rows[1].income, 600); // 64歳: 給与
+  assert.equal(result.rows[2].income, 0);   // 65歳: 退職済み・年金前の空白
+  assert.equal(result.rows[3].income, 0);   // 66歳
+  assert.equal(result.rows[4].income, 0);   // 67歳
+  assert.equal(result.rows[5].income, 120); // 68歳: 年金開始
+  assert.equal(result.rows[5].pensionIncome, 120);
+});
+
+test("既に退職済み（退職年齢<=現在年齢）なら給与は一切計上されない", () => {
+  const result = simulatePlan({
+    initialAssets: 0,
+    annualIncome: 600,
+    annualExpenses: 0,
+    years: 5,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    currentAge: 70,
+    retirementAge: 65,
+    pensionStartAge: 70,
+    pensionAnnualAmount: 200,
+    events: []
+  }, 2026);
+
+  assert.deepEqual(result.rows.map((row) => row.age), [70, 71, 72, 73, 74]);
+  // 退職済みなので給与成分は0、70歳から年金のみ
+  assert.equal(result.rows[0].baseIncome, 0);
+  assert.equal(result.rows[0].income, 200);
+  assert.equal(result.rows[4].income, 200);
+});
+
+test("年齢・年金の正規化は範囲外を境界へ丸め、非数値は既定値へ戻す", () => {
+  const plan = normalizePlan({
+    currentAge: 999,
+    retirementAge: "invalid",
+    pensionStartAge: 40,
+    pensionAnnualAmount: "1e308"
+  });
+  assert.equal(plan.currentAge, PLAN_LIMITS.ageMax); // 999 -> 100
+  assert.equal(plan.retirementAge, DEFAULT_PLAN.retirementAge); // 非数値 -> 65
+  assert.equal(plan.pensionStartAge, PLAN_LIMITS.pensionStartAgeMin); // 40 -> 60
+  assert.equal(plan.pensionAnnualAmount, PLAN_LIMITS.moneyMax);
+
+  const roundtrip = normalizePlan(DEFAULT_PLAN);
+  assert.equal(roundtrip.currentAge, 40);
+  assert.equal(roundtrip.retirementAge, 65);
+  assert.equal(roundtrip.pensionStartAge, 65);
+  assert.equal(roundtrip.pensionAnnualAmount, 180);
+});
+
 test("過去の絶対年イベントは正規化で保持されるが試算件数には含めない", () => {
   const normalized = normalizePlan({
     events: [{ id: "past", year: 1990, name: "過去イベント", amount: -100 }]
@@ -448,4 +543,140 @@ test("過去の絶対年イベントは正規化で保持されるが試算件�
   // 試算ウィンドウ外（過去）のイベントは対応率の母数に含めない
   assert.equal(result.metrics.simulatedEventCount, 0);
   assert.equal(result.metrics.eventCoverageRate, 100);
+});
+
+test("実質値はインフレ率で基準年の購買力へ割り引く", () => {
+  // 100万円・インフレ2%・10年後 → 100 / 1.02^10 ≈ 82.03万円
+  assert.equal(toRealValue(100, 2, 10), 100 / 1.02 ** 10);
+  assert.equal(Math.round(toRealValue(100, 2, 10) * 100) / 100, 82.03);
+});
+
+test("実質値は経過0年・インフレ0%で名目値と一致し、負の入力でも破綻しない", () => {
+  assert.equal(toRealValue(100, 2, 0), 100);
+  assert.equal(toRealValue(100, 0, 10), 100);
+  // 正規化後のプランではインフレ率は0以上だが、負値が来ても割引せずそのまま返す
+  assert.equal(toRealValue(100, -1, 10), 100);
+  // 基準年より前の年（負の経過年数）は割り引かない
+  assert.equal(toRealValue(100, 2, -5), 100);
+});
+
+test("実質行変換は各年の金額を割り引き、元の行を変更しない", () => {
+  const result = simulatePlan({
+    initialAssets: 100,
+    annualIncome: 200,
+    annualExpenses: 100,
+    years: 3,
+    incomeGrowthRate: 0,
+    inflationRate: 2,
+    investmentReturnRate: 0,
+    currentAge: 40,
+    retirementAge: 65,
+    events: [{ id: "car", year: 2031, name: "車購入", amount: -50 }]
+  }, 2030);
+  const snapshot = JSON.stringify(result.rows);
+  const realRows = toRealRows(result.rows, 2, 2030);
+  const round = (value) => Math.round(value * 10) / 10;
+
+  assert.notEqual(realRows, result.rows);
+  result.rows.forEach((row, index) => {
+    const factor = 1.02 ** index;
+    assert.equal(realRows[index].closingAssets, round(row.closingAssets / factor));
+    assert.equal(realRows[index].netWorth, round(row.netWorth / factor));
+    assert.equal(realRows[index].income, round(row.income / factor));
+    assert.equal(realRows[index].netCashflow, round(row.netCashflow / factor));
+    // 非金額フィールドは変更しない
+    assert.equal(realRows[index].year, row.year);
+    assert.equal(realRows[index].age, row.age);
+    assert.deepEqual(realRows[index].events, row.events);
+  });
+  // 基準年（経過0年）は名目値と一致する
+  assert.equal(realRows[0].closingAssets, result.rows[0].closingAssets);
+  // 元の行配列・行オブジェクトは変更されていない
+  assert.equal(JSON.stringify(result.rows), snapshot);
+});
+
+test("実質行変換はインフレ0%で名目行と同じ金額を返す", () => {
+  const result = simulatePlan({
+    initialAssets: 100,
+    annualIncome: 200,
+    annualExpenses: 100,
+    years: 3,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    events: []
+  }, 2030);
+  const realRows = toRealRows(result.rows, 0, 2030);
+  result.rows.forEach((row, index) => {
+    assert.equal(realRows[index].closingAssets, row.closingAssets);
+    assert.equal(realRows[index].netWorth, row.netWorth);
+  });
+});
+
+test("ストレスバリアントは単一要因だけを悪化させ、他の前提は基本プランと一致する", () => {
+  const rawPlan = {
+    initialAssets: 500,
+    annualIncome: 720,
+    annualExpenses: 540,
+    years: 10,
+    incomeGrowthRate: 1,
+    inflationRate: 1.5,
+    investmentReturnRate: 5,
+    currentAge: 40,
+    retirementAge: 65,
+    pensionStartAge: 65,
+    pensionAnnualAmount: 180,
+    liabilities: [{
+      id: "mortgage-1",
+      type: "mortgage",
+      principal: 3000,
+      borrowedYearMonth: "2030-01",
+      termYears: 30,
+      repaymentMethod: "equalPayment",
+      rateType: "scheduled",
+      annualRate: 1,
+      rateSchedule: [{ fromYearMonth: "2032-01", annualRate: 2 }]
+    }],
+    events: []
+  };
+  const snapshot = JSON.parse(JSON.stringify(rawPlan));
+  const baseYear = 2030;
+  const basePlan = normalizePlan(rawPlan, baseYear);
+  const variants = createStressVariants(rawPlan, baseYear);
+
+  assert.deepEqual(rawPlan, snapshot);
+  assert.equal(variants.length, 4);
+  assert.deepEqual(variants.map((variant) => variant.id), ["return-zero", "inflation-up", "income-down", "rate-up"]);
+  assert.deepEqual(variants.map((variant) => variant.label), ["運用0%", "インフレ+1%", "収入-10%", "金利+1%"]);
+
+  const returnZero = variants.find((variant) => variant.id === "return-zero");
+  assert.equal(returnZero.plan.investmentReturnRate, 0);
+  assert.deepEqual({ ...returnZero.plan, investmentReturnRate: basePlan.investmentReturnRate }, basePlan);
+
+  const inflationUp = variants.find((variant) => variant.id === "inflation-up");
+  assert.equal(inflationUp.plan.inflationRate, basePlan.inflationRate + 1);
+  assert.deepEqual({ ...inflationUp.plan, inflationRate: basePlan.inflationRate }, basePlan);
+
+  const incomeDown = variants.find((variant) => variant.id === "income-down");
+  assert.equal(incomeDown.plan.annualIncome, Math.round(basePlan.annualIncome * 0.9 * 10) / 10);
+  assert.equal(incomeDown.plan.pensionAnnualAmount, basePlan.pensionAnnualAmount);
+  assert.deepEqual({ ...incomeDown.plan, annualIncome: basePlan.annualIncome }, basePlan);
+
+  const rateUp = variants.find((variant) => variant.id === "rate-up");
+  assert.equal(rateUp.plan.liabilities[0].annualRate, basePlan.liabilities[0].annualRate + 1);
+  assert.equal(rateUp.plan.liabilities[0].rateSchedule[0].annualRate, basePlan.liabilities[0].rateSchedule[0].annualRate + 1);
+  assert.deepEqual({ ...rateUp.plan, liabilities: basePlan.liabilities }, basePlan);
+});
+
+test("負債がないプランではストレスバリアントは3件で金利上昇は含まれない", () => {
+  const rawPlan = { ...DEFAULT_PLAN, liabilities: [] };
+  const variants = createStressVariants(rawPlan, 2030);
+  assert.equal(variants.length, 3);
+  assert.deepEqual(variants.map((variant) => variant.id), ["return-zero", "inflation-up", "income-down"]);
+});
+
+test("インフレ+1%バリアントは上限到達時にrateMaxで頭打ちになる", () => {
+  const rawPlan = { ...DEFAULT_PLAN, inflationRate: PLAN_LIMITS.rateMax, liabilities: [] };
+  const variants = createStressVariants(rawPlan, 2030);
+  const inflationUp = variants.find((variant) => variant.id === "inflation-up");
+  assert.equal(inflationUp.plan.inflationRate, PLAN_LIMITS.rateMax);
 });

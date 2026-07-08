@@ -2,18 +2,27 @@ import {
   CURRENT_YEAR,
   DEFAULT_LIABILITY_ANNUAL_RATE,
   DEFAULT_PLAN,
+  PLAN_LIMITS,
   createImprovedPlan,
   createMonthlyRepaymentSchedule,
   createSaveData,
+  createStressVariants,
   deleteScenario,
   duplicateScenario,
   getActiveScenario,
   normalizePlan,
   renameScenario,
   simulatePlan,
+  toRealRows,
   updateScenarioPlan
 } from "./domain.js";
 import { buildPlanFromFormValues } from "./form-model.js";
+import {
+  EDUCATION_BIRTH_YEAR_OFFSET_MAX,
+  EDUCATION_BIRTH_YEAR_OFFSET_MIN,
+  EDUCATION_PATH_PRESETS,
+  createEducationItems
+} from "./education-presets.js";
 import {
   createBrowserStorageAdapter,
   deleteStoredData,
@@ -34,9 +43,14 @@ const scenarioNameInput = document.querySelector("#scenario-name");
 const scenarioList = document.querySelector("#scenario-list");
 const importJsonInput = document.querySelector("#import-json-input");
 const importEncryptedInput = document.querySelector("#import-encrypted-input");
+const educationBirthYearInput = document.querySelector("#education-birth-year");
+const educationPathSelect = document.querySelector("#education-path-select");
 const storageAdapter = await createBrowserStorageAdapter({ indexedDB, localStorage });
 let stored = await storageAdapter.load();
 let state = getActiveScenario(stored.data).plan;
+// 表示モードは保存しない表示専用の設定。リロード時は常に名目へ戻る。
+// "nominal" = 名目値、"real" = 基準年（試算初年）の購買力へ割り引いた実質値。
+let displayMode = "nominal";
 
 function defaultData() {
   return createSaveData({ scenarios: [{ id: "scenario-default", name: "基本プラン", plan: DEFAULT_PLAN }] });
@@ -257,8 +271,12 @@ function renderCashflow(rows) {
     } else {
       eventCell.textContent = "-";
     }
+    const yearCell = createElement("td", { text: row.year });
+    if (Number.isFinite(Number(row.age))) {
+      yearCell.append(createElement("span", { className: "age-note", text: `${row.age}歳` }));
+    }
     tableRow.append(
-      createElement("td", { text: row.year }),
+      yearCell,
       createElement("td", { text: formatMoney(row.income) }),
       createElement("td", { text: formatMoney(row.expenses) }),
       eventCell,
@@ -302,28 +320,101 @@ function renderMortgageSchedule() {
   body.replaceChildren(fragment);
 }
 
+// 表示モードに応じた表示用ビューを返す。名目はそのまま、実質は行を基準年価値へ
+// 割り引き、行から導出される指標だけ再計算する（赤字初年などの判定は名目と同一）。
+function toDisplayView(result, baseYear) {
+  if (displayMode !== "real") return result;
+  const rows = toRealRows(result.rows, result.plan.inflationRate, baseYear);
+  const lowest = rows.reduce((min, row) => (row.closingAssets < min.closingAssets ? row : min), rows[0]);
+  return {
+    ...result,
+    rows,
+    metrics: {
+      ...result.metrics,
+      finalAssets: rows.at(-1)?.closingAssets ?? result.metrics.finalAssets,
+      finalDebt: rows.at(-1)?.closingDebt ?? result.metrics.finalDebt,
+      finalNetWorth: rows.at(-1)?.netWorth ?? result.metrics.finalNetWorth,
+      lowestAssets: lowest?.closingAssets ?? result.metrics.lowestAssets,
+      lowestYear: lowest?.year ?? result.metrics.lowestYear,
+      totalLiabilityPayments: rows.reduce((sum, row) => sum + row.liabilityPayment, 0),
+      totalLiabilityInterest: rows.reduce((sum, row) => sum + row.liabilityInterest, 0)
+    }
+  };
+}
+
+// トグルの押下状態と「実質表示中」バッジ、チャート副題を表示モードへ同期する。
+function renderDisplayMode(baseYear) {
+  const isReal = displayMode === "real";
+  const nominalButton = document.querySelector("#display-nominal-button");
+  const realButton = document.querySelector("#display-real-button");
+  nominalButton.className = isReal ? "" : "active";
+  nominalButton.setAttribute("aria-pressed", String(!isReal));
+  realButton.className = isReal ? "active" : "";
+  realButton.setAttribute("aria-pressed", String(isReal));
+  const modeLabel = `実質表示中（${baseYear}年の価値）`;
+  [document.querySelector("#display-mode-badge"), document.querySelector("#cashflow-mode-badge")].forEach((badge) => {
+    badge.hidden = !isReal;
+    badge.textContent = modeLabel;
+  });
+  setText("#chart-subtitle", isReal ? `年末時点の金融資産（実質・${baseYear}年価値）` : "年末時点の金融資産");
+}
+
+// 基本プランと単一要因ストレスバリアント（運用0%・インフレ+1%・収入-10%・金利+1%）を
+// 並べて表示する。基本プランはrender()側で既に計算済みのbaseViewを再利用し、
+// バリアントだけをsimulatePlanで追加計算する（決定的・少数回のみ）。
+function renderStressTest(baseView, plan, baseYear) {
+  const body = document.querySelector("#stress-test-body");
+  const rows = [
+    { label: "基本プラン", metrics: baseView.metrics },
+    ...createStressVariants(plan, baseYear).map((variant) => ({
+      label: variant.label,
+      metrics: toDisplayView(simulatePlan(variant.plan, baseYear), baseYear).metrics
+    }))
+  ];
+  const fragment = document.createDocumentFragment();
+  rows.forEach(({ label, metrics }) => {
+    const deficit = Boolean(metrics.firstDeficitYear);
+    const tableRow = createElement("tr", { className: deficit ? "deficit" : "" });
+    tableRow.append(
+      createElement("td", { text: label }),
+      createElement("td", { className: metrics.finalNetWorth >= 0 ? "positive" : "negative", text: formatMoney(metrics.finalNetWorth) }),
+      createElement("td", { text: `${formatMoney(metrics.lowestAssets)}（${metrics.lowestYear}年）` }),
+      createElement("td", { className: deficit ? "negative" : "positive", text: deficit ? `${metrics.firstDeficitYear}年` : "なし" })
+    );
+    fragment.append(tableRow);
+  });
+  body.replaceChildren(fragment);
+}
+
 function render() {
   const base = simulatePlan(state);
   const improved = simulatePlan(createImprovedPlan(state));
-  const { metrics } = base;
+  const baseYear = base.rows[0]?.year ?? CURRENT_YEAR;
+  const baseView = toDisplayView(base, baseYear);
+  const improvedView = toDisplayView(improved, baseYear);
+  const { metrics } = baseView;
   const healthy = !metrics.firstDeficitYear;
   setText("#hero-years", `${state.years}年`);
   document.querySelector("#health-badge").className = `badge ${healthy ? "good" : "danger"}`;
   setText("#health-badge", healthy ? "資産維持見込み" : `${metrics.firstDeficitYear}年に資産不足`);
+  renderDisplayMode(baseYear);
   renderMetrics(metrics, healthy);
   renderInsight(metrics, healthy);
   setText("#base-final", formatMoney(metrics.finalAssets));
-  setText("#alt-final", formatMoney(improved.metrics.finalAssets));
-  setText("#scenario-diff", `基本プラン比 ${formatMoney(improved.metrics.finalAssets - metrics.finalAssets, true)}`);
-  renderCashflow(base.rows);
+  setText("#alt-final", formatMoney(improvedView.metrics.finalAssets));
+  setText("#scenario-diff", `基本プラン比 ${formatMoney(improvedView.metrics.finalAssets - metrics.finalAssets, true)}`);
+  renderCashflow(baseView.rows);
   renderMortgageSchedule();
-  renderChart(base.rows, improved.rows);
+  renderChart(baseView.rows, improvedView.rows);
+  renderStressTest(baseView, state, baseYear);
 }
 
+let saveStateResetTimer;
 function setSaveState(message, reset = false) {
   const saveState = document.querySelector("#save-state");
+  clearTimeout(saveStateResetTimer);
   saveState.textContent = message;
-  if (reset) setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
+  if (reset) saveStateResetTimer = setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
 }
 
 function downloadTextFile(filename, text, type) {
@@ -409,6 +500,22 @@ document.querySelector("#add-event-button").addEventListener("click", async () =
 document.querySelector("#add-recurring-button").addEventListener("click", async () => {
   addRecurringRow();
   await flushAndPersistAndRender();
+});
+document.querySelector("#education-preset-button").addEventListener("click", async () => {
+  const preset = EDUCATION_PATH_PRESETS.find((item) => item.id === educationPathSelect.value) || EDUCATION_PATH_PRESETS[0];
+  const items = createEducationItems({ birthYear: educationBirthYearInput.value, path: preset.path });
+  if (!items.length) {
+    setSaveState("誕生年を確認してください（生成できる教育費がありません）");
+    return;
+  }
+  const currentCount = recurringList.querySelectorAll(".recurring-row").length;
+  if (currentCount + items.length > PLAN_LIMITS.recurringItemMaxCount) {
+    setSaveState(`期間付き収支の上限${PLAN_LIMITS.recurringItemMaxCount}件を超えるため追加できません`);
+    return;
+  }
+  items.forEach(addRecurringRow);
+  await flushAndPersistAndRender();
+  setSaveState(`教育費${items.length}件を期間付き支出へ追加しました`, true);
 });
 recurringList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {
@@ -541,6 +648,14 @@ importEncryptedInput.addEventListener("change", async () => {
     setSaveState("暗号化JSONを復元しました");
   }
 });
+function setDisplayMode(mode) {
+  if (displayMode === mode) return;
+  displayMode = mode;
+  render();
+}
+document.querySelector("#display-nominal-button").addEventListener("click", () => setDisplayMode("nominal"));
+document.querySelector("#display-real-button").addEventListener("click", () => setDisplayMode("real"));
+// CSV出力はデータ忠実性のため表示モードに関わらず常に名目値の行を出力する。
 document.querySelector("#export-csv-button").addEventListener("click", () => {
   downloadTextFile(`lifeplan-cashflow-${new Date().toISOString().slice(0, 10)}.csv`, exportCashflowCsv(simulatePlan(state).rows), "text/csv");
   setSaveState("CSVを出力しました");
@@ -548,6 +663,16 @@ document.querySelector("#export-csv-button").addEventListener("click", () => {
 document.querySelector("#print-report-button").addEventListener("click", () => {
   window.print();
 });
+
+EDUCATION_PATH_PRESETS.forEach((preset) => {
+  const option = document.createElement("option");
+  option.value = preset.id;
+  option.textContent = preset.label;
+  educationPathSelect.append(option);
+});
+educationBirthYearInput.min = CURRENT_YEAR + EDUCATION_BIRTH_YEAR_OFFSET_MIN;
+educationBirthYearInput.max = CURRENT_YEAR + EDUCATION_BIRTH_YEAR_OFFSET_MAX;
+educationBirthYearInput.value = CURRENT_YEAR;
 
 syncForm();
 setSaveState(`${stored.message} (${storageAdapter.type})`);

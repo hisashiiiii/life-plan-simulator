@@ -76,10 +76,28 @@
             <label>運用利回り<input name="investmentReturnRate" type="number" min="-20" max="20" step="0.1" required /><span>%</span></label>
           </div>
           <div class="events-heading">
+            <div><h3>年齢・退職・年金</h3><p>退職年齢で給与が停止し、年金開始年齢から年金額を名目固定で加算します。</p></div>
+          </div>
+          <div class="input-grid">
+            <label>現在の年齢<input name="currentAge" type="number" min="0" max="100" step="1" required /><span>歳</span></label>
+            <label>退職年齢（給与停止）<input name="retirementAge" type="number" min="0" max="100" step="1" required /><span>歳</span></label>
+            <label>年金開始年齢<input name="pensionStartAge" type="number" min="60" max="75" step="1" required /><span>歳</span></label>
+            <label>年金額（年額・万円）<input name="pensionAnnualAmount" type="number" min="0" max="100000" step="10" required /><span>万円</span></label>
+          </div>
+          <div class="events-heading">
             <div><h3>期間付き収入・支出</h3><p>副収入、教育費、家賃補助など、開始年と終了年がある年額を追加します。</p></div>
             <button id="add-recurring-button" class="button secondary" type="button">収支を追加</button>
           </div>
           <div id="recurring-list" class="recurring-list"></div>
+          <div class="events-heading education-preset-heading">
+            <div><h3>教育費プリセット</h3><p>子どもの誕生年と進路から、教育費を期間付き支出として生成します。</p></div>
+            <button id="education-preset-button" class="button secondary" type="button">教育費プランを追加</button>
+          </div>
+          <div class="input-grid education-preset-grid">
+            <label>子どもの誕生年<input id="education-birth-year" type="number" min="1996" max="2046" step="1" /><span>年</span></label>
+            <label>進路<select id="education-path-select"></select></label>
+          </div>
+          <p class="mode-note">文科省 令和5年度調査等に基づく今日の価格の概算です。行は追加後に自由に編集できます。</p>
           <div class="events-heading">
             <div><h3>住宅ローン</h3><p>借入がない場合は借入額を0にします。</p></div>
           </div>
@@ -107,12 +125,22 @@
       </section>
 
       <section id="summary" class="section">
-        <div class="section-heading"><div><p class="eyebrow">02 / OUTLOOK</p><h2>結果サマリー</h2></div><span id="health-badge" class="badge">判定中</span></div>
+        <div class="section-heading">
+          <div><p class="eyebrow">02 / OUTLOOK</p><h2>結果サマリー</h2></div>
+          <div class="summary-controls">
+            <span id="display-mode-badge" class="badge mode" hidden>実質表示中</span>
+            <div class="mode-toggle" role="group" aria-label="金額の表示モード">
+              <button id="display-nominal-button" type="button" class="active" aria-pressed="true">名目</button>
+              <button id="display-real-button" type="button" aria-pressed="false">実質（現在の価値）</button>
+            </div>
+            <span id="health-badge" class="badge">判定中</span>
+          </div>
+        </div>
         <div id="metric-grid" class="metric-grid"></div>
         <div id="insight" class="insight" role="status"></div>
 
         <div class="chart-card">
-          <div class="chart-heading"><div><h3>資産推移</h3><p>年末時点の金融資産</p></div><div class="legend"><span class="dot base"></span>基本プラン <span class="dot alt"></span>改善プラン</div></div>
+          <div class="chart-heading"><div><h3>資産推移</h3><p id="chart-subtitle">年末時点の金融資産</p></div><div class="legend"><span class="dot base"></span>基本プラン <span class="dot alt"></span>改善プラン</div></div>
           <div id="asset-chart" class="asset-chart"></div>
         </div>
       </section>
@@ -125,8 +153,19 @@
         </div>
       </section>
 
+      <section class="section stress-section">
+        <div class="section-heading"><div><p class="eyebrow">STRESS TEST</p><h2>ストレステスト比較</h2></div></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>前提</th><th>最終純資産</th><th>最低資産（年）</th><th>資産不足年</th></tr></thead>
+            <tbody id="stress-test-body"></tbody>
+          </table>
+        </div>
+        <p class="mode-note">主要な前提を1項目ずつ悪化させた決定的試算です。</p>
+      </section>
+
       <section id="cashflow" class="section">
-        <div class="section-heading"><div><p class="eyebrow">04 / CASH FLOW</p><h2>年次キャッシュフロー</h2></div></div>
+        <div class="section-heading"><div><p class="eyebrow">04 / CASH FLOW</p><h2>年次キャッシュフロー</h2></div><span id="cashflow-mode-badge" class="badge mode" hidden>実質表示中</span></div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>年</th><th>収入</th><th>生活支出</th><th>イベント</th><th>ローン返済</th><th>運用益</th><th>年間収支</th><th>年末資産</th><th>年末負債</th><th>純資産</th></tr></thead>
@@ -136,7 +175,7 @@
       </section>
 
       <section class="section">
-        <div class="section-heading"><div><p class="eyebrow">05 / LOAN</p><h2>月次返済予定</h2></div></div>
+        <div class="section-heading"><div><p class="eyebrow">05 / LOAN</p><h2>月次返済予定</h2></div><span class="mode-note">名目額（契約どおりの金額）で表示</span></div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>年月</th><th>金利</th><th>返済額</th><th>元金</th><th>利息</th><th>残高</th></tr></thead>

@@ -16,6 +16,10 @@ export const DEFAULT_PLAN = Object.freeze({
   incomeGrowthRate: 1,
   inflationRate: 1.5,
   investmentReturnRate: 3,
+  currentAge: 40,
+  retirementAge: 65,
+  pensionStartAge: 65,
+  pensionAnnualAmount: 180,
   liabilities: [],
   recurringItems: [],
   events: [
@@ -35,6 +39,10 @@ export const PLAN_LIMITS = Object.freeze({
   rateMin: -20,
   rateMax: 20,
   inflationRateMin: 0,
+  ageMin: 0,
+  ageMax: 100,
+  pensionStartAgeMin: 60,
+  pensionStartAgeMax: 75,
   eventNameMaxLength: 40,
   eventIdMaxLength: 80,
   eventMaxCount: 30,
@@ -102,6 +110,10 @@ export function normalizePlan(input = {}, baseYear = CURRENT_YEAR) {
     incomeGrowthRate: clampNumber(input.incomeGrowthRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.incomeGrowthRate),
     inflationRate: clampNumber(input.inflationRate, PLAN_LIMITS.inflationRateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.inflationRate),
     investmentReturnRate: clampNumber(input.investmentReturnRate, PLAN_LIMITS.rateMin, PLAN_LIMITS.rateMax, DEFAULT_PLAN.investmentReturnRate),
+    currentAge: clamp(Math.round(number(input.currentAge, DEFAULT_PLAN.currentAge)), PLAN_LIMITS.ageMin, PLAN_LIMITS.ageMax),
+    retirementAge: clamp(Math.round(number(input.retirementAge, DEFAULT_PLAN.retirementAge)), PLAN_LIMITS.ageMin, PLAN_LIMITS.ageMax),
+    pensionStartAge: clamp(Math.round(number(input.pensionStartAge, DEFAULT_PLAN.pensionStartAge)), PLAN_LIMITS.pensionStartAgeMin, PLAN_LIMITS.pensionStartAgeMax),
+    pensionAnnualAmount: clampNumber(input.pensionAnnualAmount, PLAN_LIMITS.moneyMin, PLAN_LIMITS.moneyMax, DEFAULT_PLAN.pensionAnnualAmount),
     liabilities: Array.isArray(input.liabilities) ? input.liabilities
       .slice(0, PLAN_LIMITS.liabilityMaxCount)
       .map((liability, index) => normalizeLiability(liability, `liability-${index}`, liabilityIds)) : [],
@@ -297,10 +309,14 @@ export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
 
   for (let index = 0; index < plan.years; index += 1) {
     const year = baseYear + index;
+    const age = plan.currentAge + index;
     const recurringRow = recurringRows[index];
-    const baseIncome = plan.annualIncome * ((1 + plan.incomeGrowthRate / 100) ** index);
+    // 給与は退職年齢の到達年から停止し、年金は年金開始年齢から名目固定で加算する。
+    const salary = age < plan.retirementAge ? plan.annualIncome * ((1 + plan.incomeGrowthRate / 100) ** index) : 0;
+    const pensionIncome = age >= plan.pensionStartAge ? plan.pensionAnnualAmount : 0;
+    const baseIncome = salary;
     const baseExpenses = plan.annualExpenses * ((1 + plan.inflationRate / 100) ** index);
-    const income = baseIncome + (recurringRow?.income ?? 0);
+    const income = salary + pensionIncome + (recurringRow?.income ?? 0);
     const expenses = baseExpenses + (recurringRow?.expenses ?? 0);
     const yearEvents = plan.events.filter((event) => event.year === year);
     const eventAmount = yearEvents.reduce((sum, event) => sum + event.amount, 0);
@@ -313,9 +329,11 @@ export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
     assets += netCashflow;
     rows.push({
       year,
+      age,
       income: round(income),
       expenses: round(expenses),
       baseIncome: round(baseIncome),
+      pensionIncome: round(pensionIncome),
       baseExpenses: round(baseExpenses),
       recurringIncome: recurringRow?.income ?? 0,
       recurringExpenses: recurringRow?.expenses ?? 0,
@@ -359,9 +377,84 @@ export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
   };
 }
 
+// 名目値をインフレ率で割り引き、基準年の購買力（実質値）へ換算する。
+// インフレ率0%以下や経過年数0以下では名目値をそのまま返す（割引しない）。
+export function toRealValue(value, inflationRate, yearsFromBase) {
+  const amount = number(value, 0);
+  const rate = number(inflationRate, 0);
+  if (rate <= 0) return amount;
+  return amount / ((1 + rate / 100) ** Math.max(0, number(yearsFromBase, 0)));
+}
+
+// simulatePlanの行のうち万円単位の金額フィールド。実質換算ではこれらだけを割り引き、
+// 年・年齢・イベント・期間付き収支の一覧などの非金額フィールドは変更しない。
+const REAL_MONEY_ROW_FIELDS = Object.freeze([
+  "income", "expenses", "baseIncome", "pensionIncome", "baseExpenses",
+  "recurringIncome", "recurringExpenses", "eventAmount",
+  "liabilityPayment", "liabilityPrincipal", "liabilityInterest",
+  "investmentGain", "netCashflow", "closingAssets", "closingDebt", "netWorth"
+]);
+
+// 年次行の金額フィールドを基準年価値の実質値へ換算した新しい配列を返す。
+// 入力の行配列・行オブジェクトは変更しない（表示用の純関数）。
+export function toRealRows(rows, inflationRate, baseYear) {
+  if (!Array.isArray(rows)) return [];
+  const base = number(baseYear, rows[0]?.year ?? CURRENT_YEAR);
+  return rows.map((row) => {
+    const yearsFromBase = number(row.year, base) - base;
+    const next = { ...row };
+    for (const field of REAL_MONEY_ROW_FIELDS) {
+      if (field in next) next[field] = round(toRealValue(next[field], inflationRate, yearsFromBase));
+    }
+    return next;
+  });
+}
+
 export function createImprovedPlan(plan) {
   const normalized = normalizePlan(plan);
   return { ...normalized, annualIncome: normalized.annualIncome + 60 };
+}
+
+// 主要な前提を1項目ずつ悪化させた、決定的なストレス試算のバリアントを作る。
+// モンテカルロのような確率的シナリオではなく、単一要因を動かした説明可能な比較を返す。
+// 各バリアントはnormalizePlan(rawPlan, baseYear)を基点にし、入力プランは変更しない。
+export function createStressVariants(rawPlan, baseYear = CURRENT_YEAR) {
+  const base = normalizePlan(rawPlan, baseYear);
+  const variants = [
+    {
+      id: "return-zero",
+      label: "運用0%",
+      plan: normalizePlan({ ...base, investmentReturnRate: 0 }, baseYear)
+    },
+    {
+      id: "inflation-up",
+      label: "インフレ+1%",
+      plan: normalizePlan({ ...base, inflationRate: base.inflationRate + 1 }, baseYear)
+    },
+    {
+      id: "income-down",
+      label: "収入-10%",
+      plan: normalizePlan({ ...base, annualIncome: base.annualIncome * 0.9 }, baseYear)
+    }
+  ];
+
+  const hasMortgage = base.liabilities.some((liability) => liability.principal > 0);
+  if (hasMortgage) {
+    variants.push({
+      id: "rate-up",
+      label: "金利+1%",
+      plan: normalizePlan({
+        ...base,
+        liabilities: base.liabilities.map((liability) => ({
+          ...liability,
+          annualRate: liability.annualRate + 1,
+          rateSchedule: liability.rateSchedule.map((item) => ({ ...item, annualRate: item.annualRate + 1 }))
+        }))
+      }, baseYear)
+    });
+  }
+
+  return variants;
 }
 
 export function normalizeHousehold(input = {}) {
