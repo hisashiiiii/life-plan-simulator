@@ -11,6 +11,7 @@ import {
   normalizePlan,
   renameScenario,
   simulatePlan,
+  toRealRows,
   updateScenarioPlan
 } from "./domain.js";
 import { buildPlanFromFormValues } from "./form-model.js";
@@ -37,6 +38,9 @@ const importEncryptedInput = document.querySelector("#import-encrypted-input");
 const storageAdapter = await createBrowserStorageAdapter({ indexedDB, localStorage });
 let stored = await storageAdapter.load();
 let state = getActiveScenario(stored.data).plan;
+// 表示モードは保存しない表示専用の設定。リロード時は常に名目へ戻る。
+// "nominal" = 名目値、"real" = 基準年（試算初年）の購買力へ割り引いた実質値。
+let displayMode = "nominal";
 
 function defaultData() {
   return createSaveData({ scenarios: [{ id: "scenario-default", name: "基本プラン", plan: DEFAULT_PLAN }] });
@@ -257,8 +261,12 @@ function renderCashflow(rows) {
     } else {
       eventCell.textContent = "-";
     }
+    const yearCell = createElement("td", { text: row.year });
+    if (Number.isFinite(Number(row.age))) {
+      yearCell.append(createElement("span", { className: "age-note", text: `${row.age}歳` }));
+    }
     tableRow.append(
-      createElement("td", { text: row.year }),
+      yearCell,
       createElement("td", { text: formatMoney(row.income) }),
       createElement("td", { text: formatMoney(row.expenses) }),
       eventCell,
@@ -302,22 +310,65 @@ function renderMortgageSchedule() {
   body.replaceChildren(fragment);
 }
 
+// 表示モードに応じた表示用ビューを返す。名目はそのまま、実質は行を基準年価値へ
+// 割り引き、行から導出される指標だけ再計算する（赤字初年などの判定は名目と同一）。
+function toDisplayView(result, baseYear) {
+  if (displayMode !== "real") return result;
+  const rows = toRealRows(result.rows, result.plan.inflationRate, baseYear);
+  const lowest = rows.reduce((min, row) => (row.closingAssets < min.closingAssets ? row : min), rows[0]);
+  return {
+    ...result,
+    rows,
+    metrics: {
+      ...result.metrics,
+      finalAssets: rows.at(-1)?.closingAssets ?? result.metrics.finalAssets,
+      finalDebt: rows.at(-1)?.closingDebt ?? result.metrics.finalDebt,
+      finalNetWorth: rows.at(-1)?.netWorth ?? result.metrics.finalNetWorth,
+      lowestAssets: lowest?.closingAssets ?? result.metrics.lowestAssets,
+      lowestYear: lowest?.year ?? result.metrics.lowestYear,
+      totalLiabilityPayments: rows.reduce((sum, row) => sum + row.liabilityPayment, 0),
+      totalLiabilityInterest: rows.reduce((sum, row) => sum + row.liabilityInterest, 0)
+    }
+  };
+}
+
+// トグルの押下状態と「実質表示中」バッジ、チャート副題を表示モードへ同期する。
+function renderDisplayMode(baseYear) {
+  const isReal = displayMode === "real";
+  const nominalButton = document.querySelector("#display-nominal-button");
+  const realButton = document.querySelector("#display-real-button");
+  nominalButton.className = isReal ? "" : "active";
+  nominalButton.setAttribute("aria-pressed", String(!isReal));
+  realButton.className = isReal ? "active" : "";
+  realButton.setAttribute("aria-pressed", String(isReal));
+  const modeLabel = `実質表示中（${baseYear}年の価値）`;
+  [document.querySelector("#display-mode-badge"), document.querySelector("#cashflow-mode-badge")].forEach((badge) => {
+    badge.hidden = !isReal;
+    badge.textContent = modeLabel;
+  });
+  setText("#chart-subtitle", isReal ? `年末時点の金融資産（実質・${baseYear}年価値）` : "年末時点の金融資産");
+}
+
 function render() {
   const base = simulatePlan(state);
   const improved = simulatePlan(createImprovedPlan(state));
-  const { metrics } = base;
+  const baseYear = base.rows[0]?.year ?? CURRENT_YEAR;
+  const baseView = toDisplayView(base, baseYear);
+  const improvedView = toDisplayView(improved, baseYear);
+  const { metrics } = baseView;
   const healthy = !metrics.firstDeficitYear;
   setText("#hero-years", `${state.years}年`);
   document.querySelector("#health-badge").className = `badge ${healthy ? "good" : "danger"}`;
   setText("#health-badge", healthy ? "資産維持見込み" : `${metrics.firstDeficitYear}年に資産不足`);
+  renderDisplayMode(baseYear);
   renderMetrics(metrics, healthy);
   renderInsight(metrics, healthy);
   setText("#base-final", formatMoney(metrics.finalAssets));
-  setText("#alt-final", formatMoney(improved.metrics.finalAssets));
-  setText("#scenario-diff", `基本プラン比 ${formatMoney(improved.metrics.finalAssets - metrics.finalAssets, true)}`);
-  renderCashflow(base.rows);
+  setText("#alt-final", formatMoney(improvedView.metrics.finalAssets));
+  setText("#scenario-diff", `基本プラン比 ${formatMoney(improvedView.metrics.finalAssets - metrics.finalAssets, true)}`);
+  renderCashflow(baseView.rows);
   renderMortgageSchedule();
-  renderChart(base.rows, improved.rows);
+  renderChart(baseView.rows, improvedView.rows);
 }
 
 function setSaveState(message, reset = false) {
@@ -541,6 +592,14 @@ importEncryptedInput.addEventListener("change", async () => {
     setSaveState("暗号化JSONを復元しました");
   }
 });
+function setDisplayMode(mode) {
+  if (displayMode === mode) return;
+  displayMode = mode;
+  render();
+}
+document.querySelector("#display-nominal-button").addEventListener("click", () => setDisplayMode("nominal"));
+document.querySelector("#display-real-button").addEventListener("click", () => setDisplayMode("real"));
+// CSV出力はデータ忠実性のため表示モードに関わらず常に名目値の行を出力する。
 document.querySelector("#export-csv-button").addEventListener("click", () => {
   downloadTextFile(`lifeplan-cashflow-${new Date().toISOString().slice(0, 10)}.csv`, exportCashflowCsv(simulatePlan(state).rows), "text/csv");
   setSaveState("CSVを出力しました");

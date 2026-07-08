@@ -116,12 +116,22 @@
       </section>
 
       <section id="summary" class="section">
-        <div class="section-heading"><div><p class="eyebrow">02 / OUTLOOK</p><h2>結果サマリー</h2></div><span id="health-badge" class="badge">判定中</span></div>
+        <div class="section-heading">
+          <div><p class="eyebrow">02 / OUTLOOK</p><h2>結果サマリー</h2></div>
+          <div class="summary-controls">
+            <span id="display-mode-badge" class="badge mode" hidden>実質表示中</span>
+            <div class="mode-toggle" role="group" aria-label="金額の表示モード">
+              <button id="display-nominal-button" type="button" class="active" aria-pressed="true">名目</button>
+              <button id="display-real-button" type="button" aria-pressed="false">実質（現在の価値）</button>
+            </div>
+            <span id="health-badge" class="badge">判定中</span>
+          </div>
+        </div>
         <div id="metric-grid" class="metric-grid"></div>
         <div id="insight" class="insight" role="status"></div>
 
         <div class="chart-card">
-          <div class="chart-heading"><div><h3>資産推移</h3><p>年末時点の金融資産</p></div><div class="legend"><span class="dot base"></span>基本プラン <span class="dot alt"></span>改善プラン</div></div>
+          <div class="chart-heading"><div><h3>資産推移</h3><p id="chart-subtitle">年末時点の金融資産</p></div><div class="legend"><span class="dot base"></span>基本プラン <span class="dot alt"></span>改善プラン</div></div>
           <div id="asset-chart" class="asset-chart"></div>
         </div>
       </section>
@@ -135,7 +145,7 @@
       </section>
 
       <section id="cashflow" class="section">
-        <div class="section-heading"><div><p class="eyebrow">04 / CASH FLOW</p><h2>年次キャッシュフロー</h2></div></div>
+        <div class="section-heading"><div><p class="eyebrow">04 / CASH FLOW</p><h2>年次キャッシュフロー</h2></div><span id="cashflow-mode-badge" class="badge mode" hidden>実質表示中</span></div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>年</th><th>収入</th><th>生活支出</th><th>イベント</th><th>ローン返済</th><th>運用益</th><th>年間収支</th><th>年末資産</th><th>年末負債</th><th>純資産</th></tr></thead>
@@ -145,7 +155,7 @@
       </section>
 
       <section class="section">
-        <div class="section-heading"><div><p class="eyebrow">05 / LOAN</p><h2>月次返済予定</h2></div></div>
+        <div class="section-heading"><div><p class="eyebrow">05 / LOAN</p><h2>月次返済予定</h2></div><span class="mode-note">名目額（契約どおりの金額）で表示</span></div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>年月</th><th>金利</th><th>返済額</th><th>元金</th><th>利息</th><th>残高</th></tr></thead>

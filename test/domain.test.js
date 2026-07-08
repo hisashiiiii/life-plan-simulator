@@ -20,6 +20,8 @@ import {
   renameScenario,
   summarizeLiabilitiesByYear,
   simulatePlan,
+  toRealRows,
+  toRealValue,
   updateScenarioPlan
 } from "../src/domain.js";
 
@@ -540,4 +542,71 @@ test("過去の絶対年イベントは正規化で保持されるが試算件�
   // 試算ウィンドウ外（過去）のイベントは対応率の母数に含めない
   assert.equal(result.metrics.simulatedEventCount, 0);
   assert.equal(result.metrics.eventCoverageRate, 100);
+});
+
+test("実質値はインフレ率で基準年の購買力へ割り引く", () => {
+  // 100万円・インフレ2%・10年後 → 100 / 1.02^10 ≈ 82.03万円
+  assert.equal(toRealValue(100, 2, 10), 100 / 1.02 ** 10);
+  assert.equal(Math.round(toRealValue(100, 2, 10) * 100) / 100, 82.03);
+});
+
+test("実質値は経過0年・インフレ0%で名目値と一致し、負の入力でも破綻しない", () => {
+  assert.equal(toRealValue(100, 2, 0), 100);
+  assert.equal(toRealValue(100, 0, 10), 100);
+  // 正規化後のプランではインフレ率は0以上だが、負値が来ても割引せずそのまま返す
+  assert.equal(toRealValue(100, -1, 10), 100);
+  // 基準年より前の年（負の経過年数）は割り引かない
+  assert.equal(toRealValue(100, 2, -5), 100);
+});
+
+test("実質行変換は各年の金額を割り引き、元の行を変更しない", () => {
+  const result = simulatePlan({
+    initialAssets: 100,
+    annualIncome: 200,
+    annualExpenses: 100,
+    years: 3,
+    incomeGrowthRate: 0,
+    inflationRate: 2,
+    investmentReturnRate: 0,
+    currentAge: 40,
+    retirementAge: 65,
+    events: [{ id: "car", year: 2031, name: "車購入", amount: -50 }]
+  }, 2030);
+  const snapshot = JSON.stringify(result.rows);
+  const realRows = toRealRows(result.rows, 2, 2030);
+  const round = (value) => Math.round(value * 10) / 10;
+
+  assert.notEqual(realRows, result.rows);
+  result.rows.forEach((row, index) => {
+    const factor = 1.02 ** index;
+    assert.equal(realRows[index].closingAssets, round(row.closingAssets / factor));
+    assert.equal(realRows[index].netWorth, round(row.netWorth / factor));
+    assert.equal(realRows[index].income, round(row.income / factor));
+    assert.equal(realRows[index].netCashflow, round(row.netCashflow / factor));
+    // 非金額フィールドは変更しない
+    assert.equal(realRows[index].year, row.year);
+    assert.equal(realRows[index].age, row.age);
+    assert.deepEqual(realRows[index].events, row.events);
+  });
+  // 基準年（経過0年）は名目値と一致する
+  assert.equal(realRows[0].closingAssets, result.rows[0].closingAssets);
+  // 元の行配列・行オブジェクトは変更されていない
+  assert.equal(JSON.stringify(result.rows), snapshot);
+});
+
+test("実質行変換はインフレ0%で名目行と同じ金額を返す", () => {
+  const result = simulatePlan({
+    initialAssets: 100,
+    annualIncome: 200,
+    annualExpenses: 100,
+    years: 3,
+    inflationRate: 0,
+    investmentReturnRate: 0,
+    events: []
+  }, 2030);
+  const realRows = toRealRows(result.rows, 0, 2030);
+  result.rows.forEach((row, index) => {
+    assert.equal(realRows[index].closingAssets, row.closingAssets);
+    assert.equal(realRows[index].netWorth, row.netWorth);
+  });
 });

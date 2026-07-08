@@ -377,6 +377,39 @@ export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
   };
 }
 
+// 名目値をインフレ率で割り引き、基準年の購買力（実質値）へ換算する。
+// インフレ率0%以下や経過年数0以下では名目値をそのまま返す（割引しない）。
+export function toRealValue(value, inflationRate, yearsFromBase) {
+  const amount = number(value, 0);
+  const rate = number(inflationRate, 0);
+  if (rate <= 0) return amount;
+  return amount / ((1 + rate / 100) ** Math.max(0, number(yearsFromBase, 0)));
+}
+
+// simulatePlanの行のうち万円単位の金額フィールド。実質換算ではこれらだけを割り引き、
+// 年・年齢・イベント・期間付き収支の一覧などの非金額フィールドは変更しない。
+const REAL_MONEY_ROW_FIELDS = Object.freeze([
+  "income", "expenses", "baseIncome", "pensionIncome", "baseExpenses",
+  "recurringIncome", "recurringExpenses", "eventAmount",
+  "liabilityPayment", "liabilityPrincipal", "liabilityInterest",
+  "investmentGain", "netCashflow", "closingAssets", "closingDebt", "netWorth"
+]);
+
+// 年次行の金額フィールドを基準年価値の実質値へ換算した新しい配列を返す。
+// 入力の行配列・行オブジェクトは変更しない（表示用の純関数）。
+export function toRealRows(rows, inflationRate, baseYear) {
+  if (!Array.isArray(rows)) return [];
+  const base = number(baseYear, rows[0]?.year ?? CURRENT_YEAR);
+  return rows.map((row) => {
+    const yearsFromBase = number(row.year, base) - base;
+    const next = { ...row };
+    for (const field of REAL_MONEY_ROW_FIELDS) {
+      if (field in next) next[field] = round(toRealValue(next[field], inflationRate, yearsFromBase));
+    }
+    return next;
+  });
+}
+
 export function createImprovedPlan(plan) {
   const normalized = normalizePlan(plan);
   return { ...normalized, annualIncome: normalized.annualIncome + 60 };
