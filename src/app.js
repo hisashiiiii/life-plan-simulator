@@ -1,5 +1,6 @@
 import {
   CURRENT_YEAR,
+  DEFAULT_LIABILITY_ANNUAL_RATE,
   DEFAULT_PLAN,
   createImprovedPlan,
   createMonthlyRepaymentSchedule,
@@ -12,6 +13,7 @@ import {
   simulatePlan,
   updateScenarioPlan
 } from "./domain.js";
+import { buildPlanFromFormValues } from "./form-model.js";
 import {
   createBrowserStorageAdapter,
   deleteStoredData,
@@ -85,7 +87,7 @@ function syncForm() {
   form.elements.namedItem("mortgagePrincipal").value = mortgage?.principal ?? 0;
   form.elements.namedItem("mortgageBorrowedYearMonth").value = mortgage?.borrowedYearMonth ?? `${CURRENT_YEAR}-01`;
   form.elements.namedItem("mortgageTermYears").value = mortgage?.termYears ?? 35;
-  form.elements.namedItem("mortgageAnnualRate").value = mortgage?.annualRate ?? 1;
+  form.elements.namedItem("mortgageAnnualRate").value = mortgage?.annualRate ?? DEFAULT_LIABILITY_ANNUAL_RATE;
   form.elements.namedItem("mortgageRepaymentMethod").value = mortgage?.repaymentMethod ?? "equalPayment";
   const rateChange = mortgage?.rateSchedule?.[0];
   form.elements.namedItem("mortgageRateChangeYearMonth").value = rateChange?.fromYearMonth ?? "";
@@ -118,42 +120,35 @@ function addRecurringRow(item = { id: crypto.randomUUID(), type: "income", name:
 
 function readForm() {
   const data = new FormData(form);
-  const mortgagePrincipal = Number(data.get("mortgagePrincipal"));
-  const mortgageRateChangeYearMonth = data.get("mortgageRateChangeYearMonth");
-  const mortgageRateChangeAnnualRate = data.get("mortgageRateChangeAnnualRate");
-  const liabilities = mortgagePrincipal > 0 ? [{
-    id: "mortgage-main",
-    type: "mortgage",
-    name: "住宅ローン",
-    principal: mortgagePrincipal,
+  const mortgage = {
+    principal: Number(data.get("mortgagePrincipal")),
     borrowedYearMonth: data.get("mortgageBorrowedYearMonth"),
     termYears: data.get("mortgageTermYears"),
     annualRate: data.get("mortgageAnnualRate"),
     repaymentMethod: data.get("mortgageRepaymentMethod"),
-    rateType: mortgageRateChangeYearMonth ? "scheduled" : "fixed",
-    rateSchedule: mortgageRateChangeYearMonth ? [{
-      fromYearMonth: mortgageRateChangeYearMonth,
-      annualRate: mortgageRateChangeAnnualRate
-    }] : []
-  }] : [];
-  return normalizePlan({
-    ...Object.fromEntries(data.entries()),
-    liabilities,
-    recurringItems: [...recurringList.querySelectorAll(".recurring-row")].map((row) => ({
-      id: row.dataset.id,
-      type: row.querySelector('[data-field="type"]').value,
-      name: row.querySelector('[data-field="name"]').value,
-      startYear: row.querySelector('[data-field="startYear"]').value,
-      endYear: row.querySelector('[data-field="endYear"]').value,
-      annualAmount: row.querySelector('[data-field="annualAmount"]').value,
-      growthRate: row.querySelector('[data-field="growthRate"]').value
-    })),
-    events: [...eventList.querySelectorAll(".event-row")].map((row) => ({
-      id: row.dataset.id,
-      year: row.querySelector('[data-field="year"]').value,
-      name: row.querySelector('[data-field="name"]').value,
-      amount: row.querySelector('[data-field="amount"]').value
-    }))
+    rateChangeYearMonth: data.get("mortgageRateChangeYearMonth"),
+    rateChangeAnnualRate: data.get("mortgageRateChangeAnnualRate")
+  };
+  const recurringItems = [...recurringList.querySelectorAll(".recurring-row")].map((row) => ({
+    id: row.dataset.id,
+    type: row.querySelector('[data-field="type"]').value,
+    name: row.querySelector('[data-field="name"]').value,
+    startYear: row.querySelector('[data-field="startYear"]').value,
+    endYear: row.querySelector('[data-field="endYear"]').value,
+    annualAmount: row.querySelector('[data-field="annualAmount"]').value,
+    growthRate: row.querySelector('[data-field="growthRate"]').value
+  }));
+  const events = [...eventList.querySelectorAll(".event-row")].map((row) => ({
+    id: row.dataset.id,
+    year: row.querySelector('[data-field="year"]').value,
+    name: row.querySelector('[data-field="name"]').value,
+    amount: row.querySelector('[data-field="amount"]').value
+  }));
+  return buildPlanFromFormValues({
+    fields: Object.fromEntries(data.entries()),
+    mortgage,
+    recurringItems,
+    events
   });
 }
 
