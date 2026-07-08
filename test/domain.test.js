@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CURRENT_YEAR,
+  DEFAULT_LIABILITY_ANNUAL_RATE,
   MODEL_LIMITS,
   PLAN_LIMITS,
   SCHEMA_VERSION,
@@ -11,6 +12,7 @@ import {
   deleteScenario,
   duplicateScenario,
   getActiveScenario,
+  normalizeLiability,
   normalizePlan,
   summarizeRecurringItemsByYear,
   normalizeSaveData,
@@ -194,6 +196,11 @@ test("インポートされた重複IDはシナリオとイベントの単位で
   assert.deepEqual(data.scenarios[0].plan.events.map((event) => event.id), ["dup", "dup-2"]);
   assert.equal(data.scenarios[1].plan.events[0].id, "dup");
   assert.equal(data.activeScenarioId, "same");
+});
+
+test("金利未指定の負債はフォーム表示と同じ既定金利に正規化される", () => {
+  const liability = normalizeLiability({ principal: 3000 });
+  assert.equal(liability.annualRate, DEFAULT_LIABILITY_ANNUAL_RATE);
 });
 
 test("0%固定金利ローンは元金を均等に返済し総元金が一致する", () => {

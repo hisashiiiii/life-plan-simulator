@@ -1,5 +1,6 @@
 import {
   CURRENT_YEAR,
+  DEFAULT_LIABILITY_ANNUAL_RATE,
   DEFAULT_PLAN,
   createImprovedPlan,
   createMonthlyRepaymentSchedule,
@@ -86,7 +87,7 @@ function syncForm() {
   form.elements.namedItem("mortgagePrincipal").value = mortgage?.principal ?? 0;
   form.elements.namedItem("mortgageBorrowedYearMonth").value = mortgage?.borrowedYearMonth ?? `${CURRENT_YEAR}-01`;
   form.elements.namedItem("mortgageTermYears").value = mortgage?.termYears ?? 35;
-  form.elements.namedItem("mortgageAnnualRate").value = mortgage?.annualRate ?? 1;
+  form.elements.namedItem("mortgageAnnualRate").value = mortgage?.annualRate ?? DEFAULT_LIABILITY_ANNUAL_RATE;
   form.elements.namedItem("mortgageRepaymentMethod").value = mortgage?.repaymentMethod ?? "equalPayment";
   const rateChange = mortgage?.rateSchedule?.[0];
   form.elements.namedItem("mortgageRateChangeYearMonth").value = rateChange?.fromYearMonth ?? "";

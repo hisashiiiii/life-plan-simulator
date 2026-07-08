@@ -54,6 +54,10 @@ export const DEFAULT_HOUSEHOLD = Object.freeze({
   name: "匿名世帯"
 });
 
+// 住宅ローン金利が未指定のときの既定値(%)。フォーム表示(syncForm)と
+// 正規化(normalizeLiability)の両方で同じ値を使い、UIと計算の解釈を一致させる。
+export const DEFAULT_LIABILITY_ANNUAL_RATE = 1;
+
 export const MODEL_LIMITS = Object.freeze({
   scenarioNameMaxLength: 40,
   scenarioMaxCount: 12,
@@ -204,7 +208,7 @@ export function normalizeLiability(input = {}, fallbackId = "liability-0", seen 
     termYears: clamp(Math.round(number(input.termYears, 35)), PLAN_LIMITS.liabilityTermYearsMin, PLAN_LIMITS.liabilityTermYearsMax),
     repaymentMethod: input.repaymentMethod === "equalPrincipal" ? "equalPrincipal" : "equalPayment",
     rateType: input.rateType === "variable" || input.rateType === "scheduled" ? input.rateType : "fixed",
-    annualRate: clampNumber(input.annualRate, 0, PLAN_LIMITS.liabilityRateMax),
+    annualRate: clampNumber(input.annualRate, 0, PLAN_LIMITS.liabilityRateMax, DEFAULT_LIABILITY_ANNUAL_RATE),
     rateSchedule: normalizeRateSchedule(input.rateSchedule)
   };
 }
