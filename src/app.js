@@ -5,6 +5,7 @@ import {
   createImprovedPlan,
   createMonthlyRepaymentSchedule,
   createSaveData,
+  createStressVariants,
   deleteScenario,
   duplicateScenario,
   getActiveScenario,
@@ -349,6 +350,33 @@ function renderDisplayMode(baseYear) {
   setText("#chart-subtitle", isReal ? `年末時点の金融資産（実質・${baseYear}年価値）` : "年末時点の金融資産");
 }
 
+// 基本プランと単一要因ストレスバリアント（運用0%・インフレ+1%・収入-10%・金利+1%）を
+// 並べて表示する。基本プランはrender()側で既に計算済みのbaseViewを再利用し、
+// バリアントだけをsimulatePlanで追加計算する（決定的・少数回のみ）。
+function renderStressTest(baseView, plan, baseYear) {
+  const body = document.querySelector("#stress-test-body");
+  const rows = [
+    { label: "基本プラン", metrics: baseView.metrics },
+    ...createStressVariants(plan, baseYear).map((variant) => ({
+      label: variant.label,
+      metrics: toDisplayView(simulatePlan(variant.plan, baseYear), baseYear).metrics
+    }))
+  ];
+  const fragment = document.createDocumentFragment();
+  rows.forEach(({ label, metrics }) => {
+    const deficit = Boolean(metrics.firstDeficitYear);
+    const tableRow = createElement("tr", { className: deficit ? "deficit" : "" });
+    tableRow.append(
+      createElement("td", { text: label }),
+      createElement("td", { className: metrics.finalNetWorth >= 0 ? "positive" : "negative", text: formatMoney(metrics.finalNetWorth) }),
+      createElement("td", { text: `${formatMoney(metrics.lowestAssets)}（${metrics.lowestYear}年）` }),
+      createElement("td", { className: deficit ? "negative" : "positive", text: deficit ? `${metrics.firstDeficitYear}年` : "なし" })
+    );
+    fragment.append(tableRow);
+  });
+  body.replaceChildren(fragment);
+}
+
 function render() {
   const base = simulatePlan(state);
   const improved = simulatePlan(createImprovedPlan(state));
@@ -369,6 +397,7 @@ function render() {
   renderCashflow(baseView.rows);
   renderMortgageSchedule();
   renderChart(baseView.rows, improvedView.rows);
+  renderStressTest(baseView, state, baseYear);
 }
 
 function setSaveState(message, reset = false) {

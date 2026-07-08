@@ -10,6 +10,7 @@ import {
   createImprovedPlan,
   createMonthlyRepaymentSchedule,
   createSaveData,
+  createStressVariants,
   deleteScenario,
   duplicateScenario,
   getActiveScenario,
@@ -609,4 +610,73 @@ test("実質行変換はインフレ0%で名目行と同じ金額を返す", () 
     assert.equal(realRows[index].closingAssets, row.closingAssets);
     assert.equal(realRows[index].netWorth, row.netWorth);
   });
+});
+
+test("ストレスバリアントは単一要因だけを悪化させ、他の前提は基本プランと一致する", () => {
+  const rawPlan = {
+    initialAssets: 500,
+    annualIncome: 720,
+    annualExpenses: 540,
+    years: 10,
+    incomeGrowthRate: 1,
+    inflationRate: 1.5,
+    investmentReturnRate: 5,
+    currentAge: 40,
+    retirementAge: 65,
+    pensionStartAge: 65,
+    pensionAnnualAmount: 180,
+    liabilities: [{
+      id: "mortgage-1",
+      type: "mortgage",
+      principal: 3000,
+      borrowedYearMonth: "2030-01",
+      termYears: 30,
+      repaymentMethod: "equalPayment",
+      rateType: "scheduled",
+      annualRate: 1,
+      rateSchedule: [{ fromYearMonth: "2032-01", annualRate: 2 }]
+    }],
+    events: []
+  };
+  const snapshot = JSON.parse(JSON.stringify(rawPlan));
+  const baseYear = 2030;
+  const basePlan = normalizePlan(rawPlan, baseYear);
+  const variants = createStressVariants(rawPlan, baseYear);
+
+  assert.deepEqual(rawPlan, snapshot);
+  assert.equal(variants.length, 4);
+  assert.deepEqual(variants.map((variant) => variant.id), ["return-zero", "inflation-up", "income-down", "rate-up"]);
+  assert.deepEqual(variants.map((variant) => variant.label), ["運用0%", "インフレ+1%", "収入-10%", "金利+1%"]);
+
+  const returnZero = variants.find((variant) => variant.id === "return-zero");
+  assert.equal(returnZero.plan.investmentReturnRate, 0);
+  assert.deepEqual({ ...returnZero.plan, investmentReturnRate: basePlan.investmentReturnRate }, basePlan);
+
+  const inflationUp = variants.find((variant) => variant.id === "inflation-up");
+  assert.equal(inflationUp.plan.inflationRate, basePlan.inflationRate + 1);
+  assert.deepEqual({ ...inflationUp.plan, inflationRate: basePlan.inflationRate }, basePlan);
+
+  const incomeDown = variants.find((variant) => variant.id === "income-down");
+  assert.equal(incomeDown.plan.annualIncome, Math.round(basePlan.annualIncome * 0.9 * 10) / 10);
+  assert.equal(incomeDown.plan.pensionAnnualAmount, basePlan.pensionAnnualAmount);
+  assert.deepEqual({ ...incomeDown.plan, annualIncome: basePlan.annualIncome }, basePlan);
+
+  const rateUp = variants.find((variant) => variant.id === "rate-up");
+  assert.equal(rateUp.plan.liabilities[0].annualRate, basePlan.liabilities[0].annualRate + 1);
+  assert.equal(rateUp.plan.liabilities[0].rateSchedule[0].annualRate, basePlan.liabilities[0].rateSchedule[0].annualRate + 1);
+  assert.deepEqual({ ...rateUp.plan, liabilities: basePlan.liabilities }, basePlan);
+});
+
+test("負債がないプランではストレスバリアントは3件で金利上昇は含まれない", () => {
+  const rawPlan = { ...DEFAULT_PLAN, liabilities: [] };
+  const variants = createStressVariants(rawPlan, 2030);
+  assert.equal(variants.length, 3);
+  assert.deepEqual(variants.map((variant) => variant.id), ["return-zero", "inflation-up", "income-down"]);
+});
+
+test("インフレ+1%バリアントは上限到達時にrateMaxで頭打ちになる", () => {
+  const rawPlan = { ...DEFAULT_PLAN, inflationRate: PLAN_LIMITS.rateMax, liabilities: [] };
+  const variants = createStressVariants(rawPlan, 2030);
+  const inflationUp = variants.find((variant) => variant.id === "inflation-up");
+  assert.equal(inflationUp.plan.inflationRate, PLAN_LIMITS.rateMax);
 });

@@ -415,6 +415,48 @@ export function createImprovedPlan(plan) {
   return { ...normalized, annualIncome: normalized.annualIncome + 60 };
 }
 
+// 主要な前提を1項目ずつ悪化させた、決定的なストレス試算のバリアントを作る。
+// モンテカルロのような確率的シナリオではなく、単一要因を動かした説明可能な比較を返す。
+// 各バリアントはnormalizePlan(rawPlan, baseYear)を基点にし、入力プランは変更しない。
+export function createStressVariants(rawPlan, baseYear = CURRENT_YEAR) {
+  const base = normalizePlan(rawPlan, baseYear);
+  const variants = [
+    {
+      id: "return-zero",
+      label: "運用0%",
+      plan: normalizePlan({ ...base, investmentReturnRate: 0 }, baseYear)
+    },
+    {
+      id: "inflation-up",
+      label: "インフレ+1%",
+      plan: normalizePlan({ ...base, inflationRate: base.inflationRate + 1 }, baseYear)
+    },
+    {
+      id: "income-down",
+      label: "収入-10%",
+      plan: normalizePlan({ ...base, annualIncome: base.annualIncome * 0.9 }, baseYear)
+    }
+  ];
+
+  const hasMortgage = base.liabilities.some((liability) => liability.principal > 0);
+  if (hasMortgage) {
+    variants.push({
+      id: "rate-up",
+      label: "金利+1%",
+      plan: normalizePlan({
+        ...base,
+        liabilities: base.liabilities.map((liability) => ({
+          ...liability,
+          annualRate: liability.annualRate + 1,
+          rateSchedule: liability.rateSchedule.map((item) => ({ ...item, annualRate: item.annualRate + 1 }))
+        }))
+      }, baseYear)
+    });
+  }
+
+  return variants;
+}
+
 export function normalizeHousehold(input = {}) {
   return {
     id: normalizeText(input.id, DEFAULT_HOUSEHOLD.id, PLAN_LIMITS.eventIdMaxLength),
