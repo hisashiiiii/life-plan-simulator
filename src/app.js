@@ -2,6 +2,7 @@ import {
   CURRENT_YEAR,
   DEFAULT_LIABILITY_ANNUAL_RATE,
   DEFAULT_PLAN,
+  PLAN_LIMITS,
   createImprovedPlan,
   createMonthlyRepaymentSchedule,
   createSaveData,
@@ -16,6 +17,12 @@ import {
   updateScenarioPlan
 } from "./domain.js";
 import { buildPlanFromFormValues } from "./form-model.js";
+import {
+  EDUCATION_BIRTH_YEAR_OFFSET_MAX,
+  EDUCATION_BIRTH_YEAR_OFFSET_MIN,
+  EDUCATION_PATH_PRESETS,
+  createEducationItems
+} from "./education-presets.js";
 import {
   createBrowserStorageAdapter,
   deleteStoredData,
@@ -36,6 +43,8 @@ const scenarioNameInput = document.querySelector("#scenario-name");
 const scenarioList = document.querySelector("#scenario-list");
 const importJsonInput = document.querySelector("#import-json-input");
 const importEncryptedInput = document.querySelector("#import-encrypted-input");
+const educationBirthYearInput = document.querySelector("#education-birth-year");
+const educationPathSelect = document.querySelector("#education-path-select");
 const storageAdapter = await createBrowserStorageAdapter({ indexedDB, localStorage });
 let stored = await storageAdapter.load();
 let state = getActiveScenario(stored.data).plan;
@@ -400,10 +409,12 @@ function render() {
   renderStressTest(baseView, state, baseYear);
 }
 
+let saveStateResetTimer;
 function setSaveState(message, reset = false) {
   const saveState = document.querySelector("#save-state");
+  clearTimeout(saveStateResetTimer);
   saveState.textContent = message;
-  if (reset) setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
+  if (reset) saveStateResetTimer = setTimeout(() => { saveState.textContent = "自動保存"; }, 800);
 }
 
 function downloadTextFile(filename, text, type) {
@@ -489,6 +500,22 @@ document.querySelector("#add-event-button").addEventListener("click", async () =
 document.querySelector("#add-recurring-button").addEventListener("click", async () => {
   addRecurringRow();
   await flushAndPersistAndRender();
+});
+document.querySelector("#education-preset-button").addEventListener("click", async () => {
+  const preset = EDUCATION_PATH_PRESETS.find((item) => item.id === educationPathSelect.value) || EDUCATION_PATH_PRESETS[0];
+  const items = createEducationItems({ birthYear: educationBirthYearInput.value, path: preset.path });
+  if (!items.length) {
+    setSaveState("誕生年を確認してください（生成できる教育費がありません）");
+    return;
+  }
+  const currentCount = recurringList.querySelectorAll(".recurring-row").length;
+  if (currentCount + items.length > PLAN_LIMITS.recurringItemMaxCount) {
+    setSaveState(`期間付き収支の上限${PLAN_LIMITS.recurringItemMaxCount}件を超えるため追加できません`);
+    return;
+  }
+  items.forEach(addRecurringRow);
+  await flushAndPersistAndRender();
+  setSaveState(`教育費${items.length}件を期間付き支出へ追加しました`, true);
 });
 recurringList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {
@@ -636,6 +663,16 @@ document.querySelector("#export-csv-button").addEventListener("click", () => {
 document.querySelector("#print-report-button").addEventListener("click", () => {
   window.print();
 });
+
+EDUCATION_PATH_PRESETS.forEach((preset) => {
+  const option = document.createElement("option");
+  option.value = preset.id;
+  option.textContent = preset.label;
+  educationPathSelect.append(option);
+});
+educationBirthYearInput.min = CURRENT_YEAR + EDUCATION_BIRTH_YEAR_OFFSET_MIN;
+educationBirthYearInput.max = CURRENT_YEAR + EDUCATION_BIRTH_YEAR_OFFSET_MAX;
+educationBirthYearInput.value = CURRENT_YEAR;
 
 syncForm();
 setSaveState(`${stored.message} (${storageAdapter.type})`);

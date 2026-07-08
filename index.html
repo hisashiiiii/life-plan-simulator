@@ -89,6 +89,15 @@
             <button id="add-recurring-button" class="button secondary" type="button">収支を追加</button>
           </div>
           <div id="recurring-list" class="recurring-list"></div>
+          <div class="events-heading education-preset-heading">
+            <div><h3>教育費プリセット</h3><p>子どもの誕生年と進路から、教育費を期間付き支出として生成します。</p></div>
+            <button id="education-preset-button" class="button secondary" type="button">教育費プランを追加</button>
+          </div>
+          <div class="input-grid education-preset-grid">
+            <label>子どもの誕生年<input id="education-birth-year" type="number" min="1996" max="2046" step="1" /><span>年</span></label>
+            <label>進路<select id="education-path-select"></select></label>
+          </div>
+          <p class="mode-note">文科省 令和5年度調査等に基づく今日の価格の概算です。行は追加後に自由に編集できます。</p>
           <div class="events-heading">
             <div><h3>住宅ローン</h3><p>借入がない場合は借入額を0にします。</p></div>
           </div>
