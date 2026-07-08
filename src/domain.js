@@ -301,7 +301,9 @@ export function simulatePlan(rawPlan, baseYear = CURRENT_YEAR) {
     const yearEvents = plan.events.filter((event) => event.year === year);
     const eventAmount = yearEvents.reduce((sum, event) => sum + event.amount, 0);
     const liabilityRow = liabilityRows[index];
-    const investmentGain = assets * (plan.investmentReturnRate / 100);
+    // 運用益は正の資産にのみ適用する。資産がマイナス（赤字）の年は借入コストであり、
+    // 運用利回りを掛けて赤字を複利で拡大させる挙動を避けるため運用益を0にする。
+    const investmentGain = Math.max(0, assets) * (plan.investmentReturnRate / 100);
     const liabilityPayment = liabilityRow?.liabilityPayment ?? 0;
     const netCashflow = income - expenses + eventAmount + investmentGain - liabilityPayment;
     assets += netCashflow;

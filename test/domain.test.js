@@ -399,6 +399,29 @@ test("基準年は実年に依存せずbaseYear引数で決定でき、相対的
   );
 });
 
+test("資産が赤字の年は運用益をマイナスにせず0にする", () => {
+  const result = simulatePlan({
+    initialAssets: 100,
+    annualIncome: 0,
+    annualExpenses: 150,
+    years: 3,
+    incomeGrowthRate: 0,
+    inflationRate: 0,
+    investmentReturnRate: 10,
+    events: []
+  }, 2026);
+
+  // 1年目: 資産100は正なので運用益が乗る (100 * 10% = 10)
+  assert.equal(result.rows[0].investmentGain, 10);
+  assert.equal(result.rows[0].closingAssets, -40); // 100 + 0 - 150 + 10
+
+  // 2年目以降: 資産がマイナスなので運用益は0（マイナスの運用益で赤字を拡大させない）
+  assert.equal(result.rows[1].investmentGain, 0);
+  assert.equal(result.rows[1].closingAssets, -190); // -40 + 0 - 150 + 0
+  assert.equal(result.rows[2].investmentGain, 0);
+  assert.equal(result.rows[2].closingAssets, -340); // -190 + 0 - 150 + 0
+});
+
 test("過去の絶対年イベントは正規化で保持されるが試算件数には含めない", () => {
   const normalized = normalizePlan({
     events: [{ id: "past", year: 1990, name: "過去イベント", amount: -100 }]
