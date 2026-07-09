@@ -267,6 +267,7 @@ Web Cryptoは低水準APIであり鍵管理を誤りやすい。暗号化機能�
 
 - AI支援、外部API、解析、広告、第三者スクリプトは未実装。入力、保存、試算、印刷、CSV、JSONバックアップはローカルだけで動く。
 - 将来AI支援を追加する場合は、助言ではなく入力漏れ確認と説明文下書きに限定し、送信項目プレビューと明示同意を先に実装する。
+- PWA対応（`sw.js` / `manifest.webmanifest` / `icon.svg`）を追加した。Service Workerは外部送信境界の**明示的な例外**として扱い、同一オリジンのキャッシュ管理だけを許可する。`npm run check` に専用検査を追加し、`sw.js` のネットワークアクセスを正準形 `fetch(event.request)` のみに限定（`fetch(` の出現数を数え上げで検証）、絶対URL（`http`/`https`）と他の送信API（`XMLHttpRequest` 等）を禁止、`manifest.webmanifest` の必須項目とService Worker登録の存在を検証する。プリキャッシュ一覧が `src/app.js` のimportグラフと一致することは `test/pwa.test.js` で回帰担保する。キャッシュ戦略はネットワーク優先で、更新は `CACHE_NAME` で管理する。
 
 ## 6. Docker導入判断
 

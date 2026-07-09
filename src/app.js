@@ -709,3 +709,11 @@ educationBirthYearInput.value = CURRENT_YEAR;
 syncForm();
 setSaveState(`${stored.message} (${storageAdapter.type})`);
 render();
+
+// オフライン利用・ホーム画面インストール（PWA）のためのService Worker登録。
+// localhostやHTTPSなどのセキュアコンテキストで有効。登録失敗でもアプリは通常動作する。
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {
+    // オフライン対応は任意機能。登録失敗でもアプリは通常動作する。
+  });
+}

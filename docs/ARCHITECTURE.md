@@ -227,3 +227,9 @@ Phase 0では匿名MVPとして扱える範囲に絞り、実名、住所、口�
 ## Phase 5の外部送信境界
 
 外部連携とAI支援は現時点では実装しません。主要機能は外部送信なしで動き、APIキーをブラウザへ置きません。`npm run check` は `fetch`、`XMLHttpRequest`、`WebSocket`、`EventSource`、`sendBeacon`、APIキー文字列の混入を検出します。将来追加する場合は、既定OFF、送信項目プレビュー、明示同意、サーバー経由のキー管理を先に設計します。
+
+`src/**` と `index.html` は外部送信APIを一切持ちませんが、PWAのService Worker（`sw.js`）だけは同一オリジンのキャッシュ管理に限って `fetch` を使うため、外部送信境界の**明示的な例外**として扱います。境界は専用の静的検査で強制します。`sw.js` 内のネットワークアクセスは唯一の正準形 `fetch(event.request)` だけに限定し（`npm run check` は `fetch(` の出現数が全て `fetch(event.request` の一部であることを数え上げで検証）、絶対URL（`http://` / `https://`）と `XMLHttpRequest` などの他の送信APIを禁止します。取得先は相対パス・同一オリジンだけです。加えて `manifest.webmanifest` を必須項目（`start_url` / `display` / 相対srcのアイコン）付きで検証し、`index.html` の `rel="manifest"` と `src/app.js` のService Worker登録の存在も確認します。キャッシュ戦略はネットワーク優先＋キャッシュフォールバックで、オンライン時は常に最新を取得し、オフライン時のみキャッシュから応答します。配信アセットを更新したときは `CACHE_NAME`（現在 `lifeplan-cache-v1`）を必ず更新し、`activate` 時に旧キャッシュを削除します。`sw.js` のプリキャッシュ一覧が `src/app.js` のimportグラフと一致することは `test/pwa.test.js` で担保し、新モジュールの登録忘れを回帰検出します。
+
+## PWA（オフライン利用・ホーム画面インストール）
+
+依存ライブラリなし・ローカルファーストの構成をそのまま活かし、PWAとして提供します。ルート直下に `manifest.webmanifest`（`display: standalone`、`start_url` / `scope` は `./`、テーマ色はアプリのアクセント緑 `#187a5b`、背景色はページ背景 `#f5f4ef`）、アプリアイコン `icon.svg`、Service Worker `sw.js` を置きます（`src/` ではなくルート直下に置くのは、Service Workerのスコープをアプリ全体に及ぼすためです）。初回訪問でアセットをプリキャッシュし、以降はオフラインでも起動できます。外部送信は行わず、送信境界は上記の専用検査で強制します。`apple-touch-icon` はSVGを指定していますが、iOSはSVGのタッチアイコンを十分に扱えないため、あくまでベストエフォートです。
