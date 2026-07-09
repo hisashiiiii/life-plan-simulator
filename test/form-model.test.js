@@ -94,6 +94,66 @@ test("金利変更年月が未指定のときはrateTypeがfixedでrateSchedule�
   assert.deepEqual(liability.rateSchedule, []);
 });
 
+test("繰上返済の年月と金額が指定されると単一の繰上返済が生成される", () => {
+  const plan = buildPlanFromFormValues({
+    fields: baseFields,
+    mortgage: {
+      principal: 3000,
+      borrowedYearMonth: "2026-04",
+      termYears: 35,
+      annualRate: 1,
+      repaymentMethod: "equalPayment",
+      prepaymentYearMonth: "2030-04",
+      prepaymentAmount: "200",
+      prepaymentType: "reduce",
+      prepaymentFee: "0.5"
+    },
+    recurringItems: [],
+    events: []
+  }, 2026);
+
+  const liability = plan.liabilities[0];
+  assert.equal(liability.prepayments.length, 1);
+  assert.equal(liability.prepayments[0].yearMonth, "2030-04");
+  assert.equal(liability.prepayments[0].amount, 200);
+  assert.equal(liability.prepayments[0].type, "reduce");
+  assert.equal(liability.prepayments[0].fee, 0.5);
+});
+
+test("繰上返済の年月が空、または金額が0のときは繰上返済が空になる", () => {
+  const blankYearMonth = buildPlanFromFormValues({
+    fields: baseFields,
+    mortgage: {
+      principal: 3000,
+      borrowedYearMonth: "2026-04",
+      termYears: 35,
+      annualRate: 1,
+      repaymentMethod: "equalPayment",
+      prepaymentYearMonth: "",
+      prepaymentAmount: "200"
+    },
+    recurringItems: [],
+    events: []
+  }, 2026);
+  assert.deepEqual(blankYearMonth.liabilities[0].prepayments, []);
+
+  const zeroAmount = buildPlanFromFormValues({
+    fields: baseFields,
+    mortgage: {
+      principal: 3000,
+      borrowedYearMonth: "2026-04",
+      termYears: 35,
+      annualRate: 1,
+      repaymentMethod: "equalPayment",
+      prepaymentYearMonth: "2030-04",
+      prepaymentAmount: "0"
+    },
+    recurringItems: [],
+    events: []
+  }, 2026);
+  assert.deepEqual(zeroAmount.liabilities[0].prepayments, []);
+});
+
 test("期間付き収支は正規化され範囲外の値がクランプされる", () => {
   const plan = buildPlanFromFormValues({
     fields: baseFields,

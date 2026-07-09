@@ -54,7 +54,9 @@ export const PLAN_LIMITS = Object.freeze({
   liabilityTermYearsMin: 1,
   liabilityTermYearsMax: 50,
   liabilityRateMax: 20,
-  rateScheduleMaxCount: 20
+  rateScheduleMaxCount: 20,
+  prepaymentMaxCount: 12,
+  prepaymentFeeMax: 100
 });
 
 export const DEFAULT_HOUSEHOLD = Object.freeze({
@@ -210,6 +212,22 @@ export function normalizeRateSchedule(input = []) {
     .sort((a, b) => monthIndex(a.fromYearMonth) - monthIndex(b.fromYearMonth)) : [];
 }
 
+// 繰上返済（期間短縮型・返済額軽減型）を正規化する。手数料は元本・利息と分離した
+// 別コストとして保持する。金額が0以下の入力は破棄し、月次インデックス順に整列して
+// 上限件数まで残す。未指定・不正な入力は空配列（後方互換・schemaVersionは1のまま）。
+export function normalizePrepayments(input = []) {
+  return Array.isArray(input) ? input
+    .map((item) => ({
+      yearMonth: normalizeYearMonth(item.yearMonth),
+      amount: clampNumber(item.amount, 0, PLAN_LIMITS.liabilityPrincipalMax),
+      type: item.type === "reduce" ? "reduce" : "shorten",
+      fee: clampNumber(item.fee, 0, PLAN_LIMITS.prepaymentFeeMax)
+    }))
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => monthIndex(a.yearMonth) - monthIndex(b.yearMonth))
+    .slice(0, PLAN_LIMITS.prepaymentMaxCount) : [];
+}
+
 export function normalizeLiability(input = {}, fallbackId = "liability-0", seen = new Set()) {
   return {
     id: uniqueId(input.id || fallbackId, seen, "liability"),
@@ -221,7 +239,8 @@ export function normalizeLiability(input = {}, fallbackId = "liability-0", seen 
     repaymentMethod: input.repaymentMethod === "equalPrincipal" ? "equalPrincipal" : "equalPayment",
     rateType: input.rateType === "variable" || input.rateType === "scheduled" ? input.rateType : "fixed",
     annualRate: clampNumber(input.annualRate, 0, PLAN_LIMITS.liabilityRateMax, DEFAULT_LIABILITY_ANNUAL_RATE),
-    rateSchedule: normalizeRateSchedule(input.rateSchedule)
+    rateSchedule: normalizeRateSchedule(input.rateSchedule),
+    prepayments: normalizePrepayments(input.prepayments)
   };
 }
 
@@ -229,8 +248,23 @@ export function createMonthlyRepaymentSchedule(rawLiability) {
   const liability = normalizeLiability(rawLiability);
   const totalMonths = liability.termYears * 12;
   const start = monthIndex(liability.borrowedYearMonth);
-  const fixedPrincipal = totalMonths ? liability.principal / totalMonths : liability.principal;
+  const isEqualPrincipal = liability.repaymentMethod === "equalPrincipal";
+  // 繰上返済を月次インデックスで引けるようにまとめる。
+  const prepaymentsByMonth = new Map();
+  for (const prepayment of liability.prepayments) {
+    const key = monthIndex(prepayment.yearMonth);
+    const list = prepaymentsByMonth.get(key) ?? [];
+    list.push(prepayment);
+    prepaymentsByMonth.set(key, list);
+  }
   let balance = liability.principal;
+  // 元金均等の毎月元金と、元利均等の返済額。元利均等の返済額は毎月ではなく金利変更と
+  // 返済額軽減型の繰上返済のときだけ再計算する。これにより期間短縮型では返済額が
+  // 据え置かれて完済が早まり（繰上分が返済額へ吸収されない）、返済額軽減型では
+  // 残期間を保ったまま返済額が下がる。金利一定区間では毎月再計算と同一の結果になる。
+  let fixedPrincipal = totalMonths ? liability.principal / totalMonths : liability.principal;
+  let scheduledPayment = null;
+  let previousRate = null;
   const rows = [];
 
   for (let offset = 0; offset < totalMonths && balance > 0; offset += 1) {
@@ -238,20 +272,47 @@ export function createMonthlyRepaymentSchedule(rawLiability) {
     const monthsRemaining = totalMonths - offset;
     const monthlyRate = rateAtMonth(liability, currentIndex);
     const interest = balance * monthlyRate;
-    const payment = liability.repaymentMethod === "equalPrincipal"
-      ? fixedPrincipal + interest
-      : paymentForBalance(balance, monthlyRate, monthsRemaining);
+    if (!isEqualPrincipal && (scheduledPayment === null || monthlyRate !== previousRate)) {
+      scheduledPayment = paymentForBalance(balance, monthlyRate, monthsRemaining);
+    }
+    previousRate = monthlyRate;
+    const payment = isEqualPrincipal ? fixedPrincipal + interest : scheduledPayment;
     const principalPayment = Math.min(balance, Math.max(0, payment - interest));
     balance = Math.max(0, balance - principalPayment);
+
+    // 当月の繰上返済を通常返済後の残高へ適用する。手数料は残高を減らさない別コスト。
+    let prepaymentApplied = 0;
+    let prepaymentFee = 0;
+    let reduceTriggered = false;
+    for (const prepayment of prepaymentsByMonth.get(currentIndex) ?? []) {
+      const extraPrincipal = Math.min(balance, prepayment.amount);
+      balance = Math.max(0, balance - extraPrincipal);
+      prepaymentApplied += extraPrincipal;
+      prepaymentFee += prepayment.fee;
+      if (prepayment.type === "reduce") reduceTriggered = true;
+    }
+    // 返済額軽減型: 残りの当初期間を保ったまま次月以降の返済額を再計算して引き下げる。
+    // 期間短縮型: 返済額は据え置き（再計算しない）、残高減少で完済が早まる。
+    if (reduceTriggered && balance > 0) {
+      const monthsAfter = monthsRemaining - 1;
+      if (isEqualPrincipal) {
+        fixedPrincipal = monthsAfter > 0 ? balance / monthsAfter : balance;
+      } else {
+        scheduledPayment = paymentForBalance(balance, monthlyRate, monthsAfter);
+      }
+    }
+
     rows.push({
       yearMonth: yearMonthFromIndex(currentIndex),
       year: Math.floor(currentIndex / 12),
       month: (currentIndex % 12) + 1,
       annualRate: round(monthlyRate * 12 * 100),
-      payment: round(principalPayment + interest),
-      principal: round(principalPayment),
+      payment: round(principalPayment + interest + prepaymentApplied),
+      principal: round(principalPayment + prepaymentApplied),
       interest: round(interest),
-      balance: round(balance)
+      balance: round(balance),
+      prepayment: round(prepaymentApplied),
+      prepaymentFee: round(prepaymentFee)
     });
   }
 
@@ -265,6 +326,7 @@ export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_
     liabilityPayment: 0,
     liabilityPrincipal: 0,
     liabilityInterest: 0,
+    liabilityPrepaymentFee: 0,
     closingDebt: 0
   }));
 
@@ -276,9 +338,12 @@ export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_
     for (const item of schedule) {
       const bucket = rows[item.year - baseYear];
       if (!bucket) continue;
-      bucket.liabilityPayment += item.payment;
+      // 繰上返済の元本は item.payment / item.principal に含まれる。手数料は元本・利息へ
+      // 混ぜず、実際の現金支出として年間返済額（liabilityPayment）にだけ加える。
+      bucket.liabilityPayment += item.payment + item.prepaymentFee;
       bucket.liabilityPrincipal += item.principal;
       bucket.liabilityInterest += item.interest;
+      bucket.liabilityPrepaymentFee += item.prepaymentFee;
       balanceByYear.set(item.year, item.balance);
     }
 
@@ -296,6 +361,7 @@ export function summarizeLiabilitiesByYear(rawLiabilities = [], years = DEFAULT_
     liabilityPayment: round(row.liabilityPayment),
     liabilityPrincipal: round(row.liabilityPrincipal),
     liabilityInterest: round(row.liabilityInterest),
+    liabilityPrepaymentFee: round(row.liabilityPrepaymentFee),
     closingDebt: round(row.closingDebt)
   }));
 }

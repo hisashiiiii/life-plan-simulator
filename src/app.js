@@ -106,6 +106,11 @@ function syncForm() {
   const rateChange = mortgage?.rateSchedule?.[0];
   form.elements.namedItem("mortgageRateChangeYearMonth").value = rateChange?.fromYearMonth ?? "";
   form.elements.namedItem("mortgageRateChangeAnnualRate").value = rateChange?.annualRate ?? "";
+  const prepayment = mortgage?.prepayments?.[0];
+  form.elements.namedItem("mortgagePrepaymentYearMonth").value = prepayment?.yearMonth ?? "";
+  form.elements.namedItem("mortgagePrepaymentAmount").value = prepayment?.amount ?? "";
+  form.elements.namedItem("mortgagePrepaymentType").value = prepayment?.type ?? "shorten";
+  form.elements.namedItem("mortgagePrepaymentFee").value = prepayment?.fee ?? "";
   eventList.replaceChildren();
   recurringList.replaceChildren();
   state.recurringItems.forEach(addRecurringRow);
@@ -141,7 +146,11 @@ function readForm() {
     annualRate: data.get("mortgageAnnualRate"),
     repaymentMethod: data.get("mortgageRepaymentMethod"),
     rateChangeYearMonth: data.get("mortgageRateChangeYearMonth"),
-    rateChangeAnnualRate: data.get("mortgageRateChangeAnnualRate")
+    rateChangeAnnualRate: data.get("mortgageRateChangeAnnualRate"),
+    prepaymentYearMonth: data.get("mortgagePrepaymentYearMonth"),
+    prepaymentAmount: data.get("mortgagePrepaymentAmount"),
+    prepaymentType: data.get("mortgagePrepaymentType"),
+    prepaymentFee: data.get("mortgagePrepaymentFee")
   };
   const recurringItems = [...recurringList.querySelectorAll(".recurring-row")].map((row) => ({
     id: row.dataset.id,
@@ -298,7 +307,7 @@ function renderMortgageSchedule() {
   if (!liability) {
     const tableRow = createElement("tr");
     const cell = createElement("td", { text: "住宅ローンは未入力です。" });
-    cell.colSpan = 6;
+    cell.colSpan = 7;
     tableRow.append(cell);
     body.replaceChildren(tableRow);
     return;
@@ -307,12 +316,21 @@ function renderMortgageSchedule() {
   const fragment = document.createDocumentFragment();
   createMonthlyRepaymentSchedule(liability).forEach((row) => {
     const tableRow = createElement("tr");
+    const prepaymentCell = createElement("td");
+    if (row.prepayment > 0) {
+      prepaymentCell.textContent = row.prepaymentFee > 0
+        ? `${formatMoney(row.prepayment)}（手数料${row.prepaymentFee}万円）`
+        : formatMoney(row.prepayment);
+    } else {
+      prepaymentCell.textContent = "-";
+    }
     tableRow.append(
       createElement("td", { text: row.yearMonth }),
       createElement("td", { text: `${row.annualRate}%` }),
       createElement("td", { text: formatMoney(row.payment) }),
       createElement("td", { text: formatMoney(row.principal) }),
       createElement("td", { text: formatMoney(row.interest) }),
+      prepaymentCell,
       createElement("td", { text: formatMoney(row.balance) })
     );
     fragment.append(tableRow);
