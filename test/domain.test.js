@@ -15,6 +15,7 @@ import {
   duplicateScenario,
   getActiveScenario,
   normalizeLiability,
+  normalizePrepayments,
   normalizePlan,
   summarizeRecurringItemsByYear,
   normalizeSaveData,
@@ -327,6 +328,140 @@ test("複数負債・金利変更を含む年次集計は月次スケジュー�
     assert.equal(rows[index].liabilityInterest, round(expected[index].liabilityInterest));
     assert.equal(rows[index].closingDebt, round(expected[index].closingDebt));
   }
+});
+
+test("繰上返済（期間短縮型）は返済額を据え置き完済を早める", () => {
+  const schedule = createMonthlyRepaymentSchedule({
+    principal: 1200,
+    borrowedYearMonth: "2026-01",
+    termYears: 1,
+    annualRate: 0,
+    repaymentMethod: "equalPayment",
+    prepayments: [{ yearMonth: "2026-03", amount: 200, type: "shorten" }]
+  });
+
+  // 当初12回 → 繰上200万で2回分早く完済
+  assert.equal(schedule.length, 10);
+  // 3か月目は通常返済100 + 繰上200 = 元金300・返済額300
+  assert.equal(schedule[2].prepayment, 200);
+  assert.equal(schedule[2].principal, 300);
+  assert.equal(schedule[2].payment, 300);
+  // 繰上後も月次返済額は100で据え置き（軽減されない）
+  assert.deepEqual(schedule.slice(3).map((row) => row.payment), [100, 100, 100, 100, 100, 100, 100]);
+  // 総元金は借入額と一致し、完済
+  assert.equal(Math.round(schedule.reduce((sum, row) => sum + row.principal, 0)), 1200);
+  assert.equal(schedule.at(-1).balance, 0);
+});
+
+test("繰上返済（返済額軽減型）は残期間を保ち月次返済額を引き下げる", () => {
+  const schedule = createMonthlyRepaymentSchedule({
+    principal: 1200,
+    borrowedYearMonth: "2026-01",
+    termYears: 1,
+    annualRate: 0,
+    repaymentMethod: "equalPayment",
+    prepayments: [{ yearMonth: "2026-03", amount: 200, type: "reduce" }]
+  });
+
+  // 期間は当初どおり（12か月目で残高0に到達）
+  assert.equal(schedule.length, 12);
+  assert.equal(schedule[2].prepayment, 200);
+  assert.equal(schedule[2].balance, 700);
+  // 繰上後は残高700を残り9回で割った約77.8へ返済額が低下する
+  assert.equal(schedule[3].payment, 77.8);
+  assert.equal(schedule.at(-1).payment, 77.8);
+  assert.equal(schedule.at(-1).balance, 0);
+});
+
+test("有利子ローンでは期間短縮型が返済額軽減型より総利息を圧縮する", () => {
+  const base = {
+    principal: 2400,
+    borrowedYearMonth: "2026-01",
+    termYears: 5,
+    annualRate: 1,
+    repaymentMethod: "equalPayment"
+  };
+  const totalInterest = (prepayments) =>
+    Math.round(createMonthlyRepaymentSchedule({ ...base, prepayments }).reduce((sum, row) => sum + row.interest, 0) * 10) / 10;
+  const none = totalInterest([]);
+  const shorten = totalInterest([{ yearMonth: "2026-12", amount: 300, type: "shorten" }]);
+  const reduce = totalInterest([{ yearMonth: "2026-12", amount: 300, type: "reduce" }]);
+
+  assert.equal(none, 61);
+  assert.equal(shorten, 50.4);
+  assert.equal(reduce, 55.3);
+  assert.equal(shorten < reduce, true);
+  assert.equal(reduce < none, true);
+});
+
+test("繰上返済の手数料は年間返済額へ計上され元本・利息とは分離される", () => {
+  const liability = {
+    principal: 1200,
+    borrowedYearMonth: "2026-01",
+    termYears: 1,
+    annualRate: 0,
+    repaymentMethod: "equalPayment",
+    prepayments: [{ yearMonth: "2026-03", amount: 200, type: "shorten", fee: 0.5 }]
+  };
+  const schedule = createMonthlyRepaymentSchedule(liability);
+  const feeRow = schedule[2];
+  assert.equal(feeRow.prepaymentFee, 0.5);
+  // 手数料は元本・利息・残高には含めない
+  assert.equal(feeRow.principal, 300);
+  assert.equal(feeRow.interest, 0);
+
+  const rows = summarizeLiabilitiesByYear([liability], 1, 2026);
+  // 手数料は年間返済額へ計上、元本・利息とは分離
+  assert.equal(rows[0].liabilityPrepaymentFee, 0.5);
+  assert.equal(rows[0].liabilityPayment, 1200.5);
+  assert.equal(rows[0].liabilityPrincipal, 1200);
+  assert.equal(rows[0].liabilityInterest, 0);
+});
+
+test("繰上返済の正規化は不正値の破棄、整列、件数制限、型の既定を扱う", () => {
+  assert.deepEqual(normalizePrepayments(undefined), []);
+  assert.deepEqual(normalizePrepayments("invalid"), []);
+  // 金額0以下は破棄する
+  assert.deepEqual(normalizePrepayments([{ yearMonth: "2026-05", amount: 0 }]), []);
+
+  // 月次インデックス順に整列し、型は既定でshorten
+  const sorted = normalizePrepayments([
+    { yearMonth: "2027-01", amount: 100 },
+    { yearMonth: "2026-03", amount: 50, type: "reduce", fee: 1 },
+    { yearMonth: "2026-08", amount: 0, type: "shorten" }
+  ]);
+  assert.deepEqual(sorted.map((item) => item.yearMonth), ["2026-03", "2027-01"]);
+  assert.equal(sorted[0].type, "reduce");
+  assert.equal(sorted[0].fee, 1);
+  assert.equal(sorted[1].type, "shorten");
+  assert.equal(sorted[1].fee, 0);
+
+  // 件数はprepaymentMaxCountで切り詰める
+  const many = normalizePrepayments(Array.from({ length: PLAN_LIMITS.prepaymentMaxCount + 5 }, (_, index) => ({
+    yearMonth: `${2026 + index}-01`,
+    amount: 10
+  })));
+  assert.equal(many.length, PLAN_LIMITS.prepaymentMaxCount);
+
+  // 手数料はprepaymentFeeMaxで頭打ち
+  const clamped = normalizePrepayments([{ yearMonth: "2026-05", amount: 10, fee: "1e308" }]);
+  assert.equal(clamped[0].fee, PLAN_LIMITS.prepaymentFeeMax);
+});
+
+test("繰上返済のないプランは従来と同一の月次スケジュールと年次集計を返す", () => {
+  const liability = {
+    principal: 3600,
+    borrowedYearMonth: "2026-01",
+    termYears: 3,
+    annualRate: 1,
+    repaymentMethod: "equalPayment",
+    rateSchedule: [{ fromYearMonth: "2027-07", annualRate: 4 }]
+  };
+  const schedule = createMonthlyRepaymentSchedule(liability);
+  // 追加フィールドは常に0で、繰上返済なしでは他フィールドに影響しない
+  assert.equal(schedule.every((row) => row.prepayment === 0 && row.prepaymentFee === 0), true);
+  const rows = summarizeLiabilitiesByYear([liability], 3, 2026);
+  assert.equal(rows.every((row) => row.liabilityPrepaymentFee === 0), true);
 });
 
 test("期間付き収入と支出を既存の年収・生活支出へ合算する", () => {

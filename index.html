@@ -8,7 +8,11 @@
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="家族の収支、資産、ライフイベントを年次で試算するライフプランシミュレーター" />
+    <meta name="theme-color" content="#187a5b" />
     <title>LifePlan Simulator</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
     <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
@@ -75,6 +79,14 @@
             <label>物価上昇率<input name="inflationRate" type="number" min="0" max="10" step="0.1" required /><span>%</span></label>
             <label>運用利回り<input name="investmentReturnRate" type="number" min="-20" max="20" step="0.1" required /><span>%</span></label>
           </div>
+          <div class="events-heading net-income-heading">
+            <div><h3>手取り換算</h3><p>額面年収から概算の手取りを求め、年間の世帯収入へ反映します。</p></div>
+            <button id="net-income-button" class="button secondary" type="button">手取りへ換算して反映</button>
+          </div>
+          <div class="input-grid net-income-grid">
+            <label>額面年収（万円）<input id="gross-income-input" type="number" min="0" max="100000" step="10" /><span>万円</span></label>
+          </div>
+          <p class="mode-note">会社員の概算です。扶養・控除・自治体により実際は変わります。</p>
           <div class="events-heading">
             <div><h3>年齢・退職・年金</h3><p>退職年齢で給与が停止し、年金開始年齢から年金額を名目固定で加算します。</p></div>
           </div>
@@ -109,6 +121,10 @@
             <label>金利変更月<input name="mortgageRateChangeYearMonth" type="month" min="2026-01" max="2126-12" /></label>
             <label>変更後金利<input name="mortgageRateChangeAnnualRate" type="number" min="0" max="20" step="0.1" /><span>%</span></label>
             <label>返済方式<select name="mortgageRepaymentMethod"><option value="equalPayment">元利均等</option><option value="equalPrincipal">元金均等</option></select></label>
+            <label>繰上返済 年月<input name="mortgagePrepaymentYearMonth" type="month" min="2026-01" max="2126-12" /></label>
+            <label>繰上返済 金額<input name="mortgagePrepaymentAmount" type="number" min="0" max="100000" step="10" /><span>万円</span></label>
+            <label>繰上返済 型<select name="mortgagePrepaymentType"><option value="shorten">期間短縮型</option><option value="reduce">返済額軽減型</option></select></label>
+            <label>繰上返済 手数料<input name="mortgagePrepaymentFee" type="number" min="0" max="100" step="0.1" /><span>万円</span></label>
           </div>
           <div class="storage-notice" role="note">
             <strong>端末内保存の注意</strong>
@@ -178,7 +194,7 @@
         <div class="section-heading"><div><p class="eyebrow">05 / LOAN</p><h2>月次返済予定</h2></div><span class="mode-note">名目額（契約どおりの金額）で表示</span></div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>年月</th><th>金利</th><th>返済額</th><th>元金</th><th>利息</th><th>残高</th></tr></thead>
+            <thead><tr><th>年月</th><th>金利</th><th>返済額</th><th>元金</th><th>利息</th><th>繰上返済</th><th>残高</th></tr></thead>
             <tbody id="mortgage-body"></tbody>
           </table>
         </div>

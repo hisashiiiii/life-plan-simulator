@@ -23,6 +23,7 @@ import {
   EDUCATION_PATH_PRESETS,
   createEducationItems
 } from "./education-presets.js";
+import { estimateNetIncome, estimateNetRatio } from "./net-income.js";
 import {
   createBrowserStorageAdapter,
   deleteStoredData,
@@ -45,6 +46,7 @@ const importJsonInput = document.querySelector("#import-json-input");
 const importEncryptedInput = document.querySelector("#import-encrypted-input");
 const educationBirthYearInput = document.querySelector("#education-birth-year");
 const educationPathSelect = document.querySelector("#education-path-select");
+const grossIncomeInput = document.querySelector("#gross-income-input");
 const storageAdapter = await createBrowserStorageAdapter({ indexedDB, localStorage });
 let stored = await storageAdapter.load();
 let state = getActiveScenario(stored.data).plan;
@@ -106,6 +108,11 @@ function syncForm() {
   const rateChange = mortgage?.rateSchedule?.[0];
   form.elements.namedItem("mortgageRateChangeYearMonth").value = rateChange?.fromYearMonth ?? "";
   form.elements.namedItem("mortgageRateChangeAnnualRate").value = rateChange?.annualRate ?? "";
+  const prepayment = mortgage?.prepayments?.[0];
+  form.elements.namedItem("mortgagePrepaymentYearMonth").value = prepayment?.yearMonth ?? "";
+  form.elements.namedItem("mortgagePrepaymentAmount").value = prepayment?.amount ?? "";
+  form.elements.namedItem("mortgagePrepaymentType").value = prepayment?.type ?? "shorten";
+  form.elements.namedItem("mortgagePrepaymentFee").value = prepayment?.fee ?? "";
   eventList.replaceChildren();
   recurringList.replaceChildren();
   state.recurringItems.forEach(addRecurringRow);
@@ -141,7 +148,11 @@ function readForm() {
     annualRate: data.get("mortgageAnnualRate"),
     repaymentMethod: data.get("mortgageRepaymentMethod"),
     rateChangeYearMonth: data.get("mortgageRateChangeYearMonth"),
-    rateChangeAnnualRate: data.get("mortgageRateChangeAnnualRate")
+    rateChangeAnnualRate: data.get("mortgageRateChangeAnnualRate"),
+    prepaymentYearMonth: data.get("mortgagePrepaymentYearMonth"),
+    prepaymentAmount: data.get("mortgagePrepaymentAmount"),
+    prepaymentType: data.get("mortgagePrepaymentType"),
+    prepaymentFee: data.get("mortgagePrepaymentFee")
   };
   const recurringItems = [...recurringList.querySelectorAll(".recurring-row")].map((row) => ({
     id: row.dataset.id,
@@ -298,7 +309,7 @@ function renderMortgageSchedule() {
   if (!liability) {
     const tableRow = createElement("tr");
     const cell = createElement("td", { text: "住宅ローンは未入力です。" });
-    cell.colSpan = 6;
+    cell.colSpan = 7;
     tableRow.append(cell);
     body.replaceChildren(tableRow);
     return;
@@ -307,12 +318,21 @@ function renderMortgageSchedule() {
   const fragment = document.createDocumentFragment();
   createMonthlyRepaymentSchedule(liability).forEach((row) => {
     const tableRow = createElement("tr");
+    const prepaymentCell = createElement("td");
+    if (row.prepayment > 0) {
+      prepaymentCell.textContent = row.prepaymentFee > 0
+        ? `${formatMoney(row.prepayment)}（手数料${row.prepaymentFee}万円）`
+        : formatMoney(row.prepayment);
+    } else {
+      prepaymentCell.textContent = "-";
+    }
     tableRow.append(
       createElement("td", { text: row.yearMonth }),
       createElement("td", { text: `${row.annualRate}%` }),
       createElement("td", { text: formatMoney(row.payment) }),
       createElement("td", { text: formatMoney(row.principal) }),
       createElement("td", { text: formatMoney(row.interest) }),
+      prepaymentCell,
       createElement("td", { text: formatMoney(row.balance) })
     );
     fragment.append(tableRow);
@@ -517,6 +537,18 @@ document.querySelector("#education-preset-button").addEventListener("click", asy
   await flushAndPersistAndRender();
   setSaveState(`教育費${items.length}件を期間付き支出へ追加しました`, true);
 });
+document.querySelector("#net-income-button").addEventListener("click", async () => {
+  const gross = grossIncomeInput.value;
+  const net = estimateNetIncome(gross);
+  if (net <= 0) {
+    setSaveState("額面年収を確認してください");
+    return;
+  }
+  const ratio = estimateNetRatio(gross);
+  form.elements.namedItem("annualIncome").value = net;
+  await flushAndPersistAndRender();
+  setSaveState(`額面${gross}万円 → 手取り約${net}万円（概算${Math.round(ratio * 100)}%）を年間収入へ反映しました`, true);
+});
 recurringList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {
     event.target.closest(".recurring-row").remove();
@@ -677,3 +709,11 @@ educationBirthYearInput.value = CURRENT_YEAR;
 syncForm();
 setSaveState(`${stored.message} (${storageAdapter.type})`);
 render();
+
+// オフライン利用・ホーム画面インストール（PWA）のためのService Worker登録。
+// localhostやHTTPSなどのセキュアコンテキストで有効。登録失敗でもアプリは通常動作する。
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {
+    // オフライン対応は任意機能。登録失敗でもアプリは通常動作する。
+  });
+}

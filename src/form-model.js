@@ -5,6 +5,7 @@ import { CURRENT_YEAR, normalizePlan } from "./domain.js";
 // ブラウザ環境がなくても単体テストできる。
 export function buildPlanFromFormValues({ fields = {}, mortgage = {}, recurringItems = [], events = [] } = {}, baseYear = CURRENT_YEAR) {
   const mortgagePrincipal = Number(mortgage.principal);
+  const prepaymentAmount = Number(mortgage.prepaymentAmount);
   const liabilities = mortgagePrincipal > 0 ? [{
     id: "mortgage-main",
     type: "mortgage",
@@ -18,6 +19,12 @@ export function buildPlanFromFormValues({ fields = {}, mortgage = {}, recurringI
     rateSchedule: mortgage.rateChangeYearMonth ? [{
       fromYearMonth: mortgage.rateChangeYearMonth,
       annualRate: mortgage.rateChangeAnnualRate
+    }] : [],
+    prepayments: mortgage.prepaymentYearMonth && prepaymentAmount > 0 ? [{
+      yearMonth: mortgage.prepaymentYearMonth,
+      amount: prepaymentAmount,
+      type: mortgage.prepaymentType,
+      fee: mortgage.prepaymentFee
     }] : []
   }] : [];
 

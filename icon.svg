@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="LifePlan Simulator">
+  <rect width="512" height="512" rx="112" ry="112" fill="#187a5b"/>
+  <polyline points="96,352 208,256 288,304 416,144" fill="none" stroke="#ffffff" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="416" cy="144" r="26" fill="#ffffff"/>
+  <line x1="96" y1="400" x2="416" y2="400" stroke="#ffffff" stroke-width="20" stroke-linecap="round" opacity="0.55"/>
+</svg>

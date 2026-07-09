@@ -46,4 +46,35 @@ const pkg = JSON.parse(contents.find(([file]) => file === "package.json")[1]);
 if (pkg.dependencies || pkg.devDependencies) {
   throw new Error("Phase 4 keeps the app dependency-light; unexpected package dependencies found.");
 }
-console.log(`Static checks passed (${requiredFiles.length} required files).`);
+
+// PWA（Service Worker / manifest）は外部送信境界の明示的な例外として扱う。
+// sw.jsは同一オリジンのキャッシュ管理のみを許可し、ネットワークアクセスは
+// 正準形 fetch(event.request) だけに限定する。絶対URLは禁止（相対・同一オリジンのみ）。
+const pwaFiles = ["sw.js", "manifest.webmanifest"];
+const pwaContents = await Promise.all(pwaFiles.map(async (file) => [file, await readFile(file, "utf8").catch(() => "")]));
+const pwaEmpty = pwaContents.filter(([, content]) => content.trim().length === 0).map(([file]) => file);
+if (pwaEmpty.length) throw new Error(`Missing or empty PWA files: ${pwaEmpty.join(", ")}`);
+
+const sw = pwaContents.find(([file]) => file === "sw.js")[1];
+for (const forbidden of ["XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "openai", "apiKey", "http://", "https://"]) {
+  if (sw.includes(forbidden)) throw new Error(`Service Worker external-send boundary violated: ${forbidden}`);
+}
+const fetchCalls = sw.split("fetch(").length - 1;
+const canonicalFetchCalls = sw.split("fetch(event.request").length - 1;
+if (fetchCalls < 1) throw new Error("Service Worker must contain the canonical fetch(event.request) call.");
+if (fetchCalls !== canonicalFetchCalls) throw new Error("Service Worker must only use the canonical fetch(event.request) pattern.");
+for (const token of ["CACHE_NAME", "caches.match", "./index.html"]) {
+  if (!sw.includes(token)) throw new Error(`Service Worker missing required token: ${token}`);
+}
+
+const manifest = JSON.parse(pwaContents.find(([file]) => file === "manifest.webmanifest")[1]);
+if (!manifest.start_url) throw new Error("manifest.webmanifest missing start_url.");
+if (!manifest.display) throw new Error("manifest.webmanifest missing display.");
+if (!Array.isArray(manifest.icons) || manifest.icons.length === 0) throw new Error("manifest.webmanifest must declare at least one icon.");
+if (!manifest.icons.some((icon) => typeof icon.src === "string" && !icon.src.startsWith("http"))) {
+  throw new Error("manifest.webmanifest must include an icon whose src is a relative path.");
+}
+if (!html.includes('rel="manifest"')) throw new Error("index.html must link the web app manifest (rel=\"manifest\").");
+if (!app.includes("serviceWorker") || !app.includes("sw.js")) throw new Error("src/app.js must register the service worker (serviceWorker + sw.js).");
+
+console.log(`Static checks passed (${requiredFiles.length} required files, ${pwaFiles.length} PWA files).`);
