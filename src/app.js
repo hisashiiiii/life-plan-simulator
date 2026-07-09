@@ -23,6 +23,7 @@ import {
   EDUCATION_PATH_PRESETS,
   createEducationItems
 } from "./education-presets.js";
+import { estimateNetIncome, estimateNetRatio } from "./net-income.js";
 import {
   createBrowserStorageAdapter,
   deleteStoredData,
@@ -45,6 +46,7 @@ const importJsonInput = document.querySelector("#import-json-input");
 const importEncryptedInput = document.querySelector("#import-encrypted-input");
 const educationBirthYearInput = document.querySelector("#education-birth-year");
 const educationPathSelect = document.querySelector("#education-path-select");
+const grossIncomeInput = document.querySelector("#gross-income-input");
 const storageAdapter = await createBrowserStorageAdapter({ indexedDB, localStorage });
 let stored = await storageAdapter.load();
 let state = getActiveScenario(stored.data).plan;
@@ -534,6 +536,18 @@ document.querySelector("#education-preset-button").addEventListener("click", asy
   items.forEach(addRecurringRow);
   await flushAndPersistAndRender();
   setSaveState(`教育費${items.length}件を期間付き支出へ追加しました`, true);
+});
+document.querySelector("#net-income-button").addEventListener("click", async () => {
+  const gross = grossIncomeInput.value;
+  const net = estimateNetIncome(gross);
+  if (net <= 0) {
+    setSaveState("額面年収を確認してください");
+    return;
+  }
+  const ratio = estimateNetRatio(gross);
+  form.elements.namedItem("annualIncome").value = net;
+  await flushAndPersistAndRender();
+  setSaveState(`額面${gross}万円 → 手取り約${net}万円（概算${Math.round(ratio * 100)}%）を年間収入へ反映しました`, true);
 });
 recurringList.addEventListener("click", async (event) => {
   if (event.target.matches('[data-action="remove"]')) {
